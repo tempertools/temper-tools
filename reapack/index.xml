@@ -7,7 +7,7 @@
   </metadata>
   <category name="Temper">
     <reapack name="Temper_Vortex.lua" type="script" desc="Temper Vortex · Multi-Track Layer Randomizer">
-      <version name="1.22.4" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.22.5" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Vortex/Temper_Vortex.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Vortex/Temper_Vortex.lua</source>
         <source file="Temper_Vortex/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Vortex/lib/temper_about.lua</source>
         <source file="Temper_Vortex/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Vortex/lib/temper_actions.lua</source>
@@ -44,7 +44,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Vortex_Mini.lua" type="script" desc="Temper Vortex Mini · Single-Item Layer Randomizer">
-      <version name="1.27.15" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.27.16" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Vortex_Mini/Temper_Vortex_Mini.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Vortex_Mini/Temper_Vortex_Mini.lua</source>
         <source file="Temper_Vortex_Mini/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Vortex_Mini/lib/temper_about.lua</source>
         <source file="Temper_Vortex_Mini/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Vortex_Mini/lib/temper_actions.lua</source>
@@ -81,7 +81,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Imprint.lua" type="script" desc="Temper Imprint · Property Selection &amp; Paste Properties">
-      <version name="1.5.13" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.5.14" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Imprint/Temper_Imprint.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Imprint/Temper_Imprint.lua</source>
         <source file="Temper_Imprint/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Imprint/lib/temper_about.lua</source>
         <source file="Temper_Imprint/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Imprint/lib/temper_actions.lua</source>
@@ -106,7 +106,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Mark.lua" type="script" desc="Temper Mark · Intelligent Take Marker Detection &amp; Embedding">
-      <version name="1.6.21" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.6.22" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Mark/Temper_Mark.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Mark/Temper_Mark.lua</source>
         <source file="Temper_Mark/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Mark/lib/temper_about.lua</source>
         <source file="Temper_Mark/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Mark/lib/temper_actions.lua</source>
@@ -137,7 +137,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Alloy.lua" type="script" desc="Temper Alloy · WAV Variant Merger">
-      <version name="1.4.21" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.4.22" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Alloy/Temper_Alloy.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Alloy/Temper_Alloy.lua</source>
         <source file="Temper_Alloy/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Alloy/lib/temper_about.lua</source>
         <source file="Temper_Alloy/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Alloy/lib/temper_actions.lua</source>
@@ -163,7 +163,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Slice.lua" type="script" desc="Temper Slice · Multichannel Audio Batch Converter">
-      <version name="3.11.0" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="3.11.1" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Slice/Temper_Slice.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Slice/Temper_Slice.lua</source>
         <source file="Temper_Slice/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Slice/lib/temper_about.lua</source>
         <source file="Temper_Slice/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Slice/lib/temper_actions.lua</source>
@@ -188,7 +188,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Slice_Mini.lua" type="script" desc="Temper Slice Mini · Stereo to Mono WAV Converter">
-      <version name="1.4.14" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.4.15" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Slice_Mini/Temper_Slice_Mini.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Slice_Mini/Temper_Slice_Mini.lua</source>
         <source file="Temper_Slice_Mini/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Slice_Mini/lib/temper_about.lua</source>
         <source file="Temper_Slice_Mini/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Slice_Mini/lib/temper_actions.lua</source>
@@ -214,7 +214,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Archive.lua" type="script" desc="Temper Archive · Cross-platform project folder archival">
-      <version name="1.6.13" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.6.14" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Archive/Temper_Archive.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Archive/Temper_Archive.lua</source>
         <source file="Temper_Archive/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Archive/lib/temper_about.lua</source>
         <source file="Temper_Archive/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Archive/lib/temper_actions.lua</source>
@@ -240,7 +240,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Nexus.lua" type="script" desc="Temper Nexus">
-      <version name="1.9.11" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="1.9.12" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Nexus/Temper_Nexus.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Nexus/Temper_Nexus.lua</source>
         <source file="Temper_Nexus/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Nexus/lib/temper_about.lua</source>
         <source file="Temper_Nexus/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Nexus/lib/temper_actions.lua</source>
@@ -272,7 +272,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Recall.lua" type="script" desc="Temper Recall · Rolling Audio Capture">
-      <version name="0.9.5" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.9.6" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Recall/Temper_Recall.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Recall/Temper_Recall.lua</source>
         <source file="Temper_Recall/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Recall/lib/temper_about.lua</source>
         <source file="Temper_Recall/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Recall/lib/temper_actions.lua</source>
@@ -301,7 +301,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Atlas.lua" type="script" desc="Temper Atlas · Stateful, metadata-driven sound search">
-      <version name="0.71.1" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.71.2" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Atlas/Temper_Atlas.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Atlas/Temper_Atlas.lua</source>
         <source file="Temper_Atlas/Temper_Atlas_Show.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Atlas/Temper_Atlas_Show.lua</source>
         <source file="Temper_Atlas/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Atlas/lib/temper_about.lua</source>
@@ -387,7 +387,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Focus.lua" type="script" desc="Temper Focus · Lens-based track, region and marker focus">
-      <version name="0.9.7" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.9.8" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Focus/Temper_Focus.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Focus/Temper_Focus.lua</source>
         <source file="Temper_Focus/Temper_Focus_Show.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Focus/Temper_Focus_Show.lua</source>
         <source file="Temper_Focus/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Focus/lib/temper_about.lua</source>
@@ -422,7 +422,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Control.lua" type="script" desc="Temper Control · Touch, capture and control FX parameters">
-      <version name="0.6.10" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.6.11" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Control/Temper_Control.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Control/Temper_Control.lua</source>
         <source file="Temper_Control/Temper_Control_Show.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Control/Temper_Control_Show.lua</source>
         <source file="Temper_Control/Temper_Control_Smart_Copy.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Control/Temper_Control_Smart_Copy.lua</source>
@@ -499,7 +499,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Quake.lua" type="script" desc="Temper Quake · Turn any sound into controller haptics">
-      <version name="0.8.10" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.8.11" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Quake/Temper_Quake.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Quake/Temper_Quake.lua</source>
         <source file="Temper_Quake/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Quake/lib/temper_about.lua</source>
         <source file="Temper_Quake/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Quake/lib/temper_actions.lua</source>
@@ -526,7 +526,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Tweak.lua" type="script" desc="Temper Tweak · Vary the selected items within the ranges you set">
-      <version name="0.4.3" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.4.4" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Tweak/Temper_Tweak.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Tweak/Temper_Tweak.lua</source>
         <source file="Temper_Tweak/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Tweak/lib/temper_about.lua</source>
         <source file="Temper_Tweak/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Tweak/lib/temper_actions.lua</source>
@@ -562,7 +562,7 @@
       </version>
     </reapack>
     <reapack name="Temper_Flow.lua" type="script" desc="Temper Flow · Raw recordings to finished sound files">
-      <version name="0.3.10" author="Temper Tools" time="2026-12-15T17:09:55Z">
+      <version name="0.3.11" author="Temper Tools" time="2026-12-21T20:23:40Z">
         <source file="Temper_Flow/Temper_Flow.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Flow/Temper_Flow.lua</source>
         <source file="Temper_Flow/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Flow/lib/temper_about.lua</source>
         <source file="Temper_Flow/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Flow/lib/temper_actions.lua</source>
@@ -619,6 +619,53 @@
         <source file="Temper_Flow/lib/temper_wav_meta.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Flow/lib/temper_wav_meta.lua</source>
         <source file="Temper_Flow/Actions/Temper_Flow_Primary.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Flow/Actions/Temper_Flow_Primary.lua</source>
         <source file="Temper_Flow/Actions/Temper_Flow_Toggle_Window.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Flow/Actions/Temper_Flow_Toggle_Window.lua</source>
+      </version>
+    </reapack>
+    <reapack name="Temper_Orbit.lua" type="script" desc="Temper Orbit · Place and move sounds in space around the listener">
+      <version name="1.0.0" author="Temper Tools" time="2026-12-21T20:23:40Z">
+        <source file="Temper_Orbit/Temper_Orbit.lua" main="main">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/Temper_Orbit.lua</source>
+        <source file="Temper_Orbit/lib/temper_about.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_about.lua</source>
+        <source file="Temper_Orbit/lib/temper_actions.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_actions.lua</source>
+        <source file="Temper_Orbit/lib/temper_activation_dialog.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_activation_dialog.lua</source>
+        <source file="Temper_Orbit/lib/temper_bignum.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_bignum.lua</source>
+        <source file="Temper_Orbit/lib/temper_knob.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_knob.lua</source>
+        <source file="Temper_Orbit/lib/temper_license.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_license.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_air.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_air.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_apply.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_apply.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_commands.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_commands.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_compile.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_compile.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_discovery.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_discovery.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_driven.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_driven.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_geom.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_geom.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_gravity.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_gravity.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_guides.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_guides.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_identity.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_identity.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_link.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_link.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_model.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_model.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_params.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_params.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_pathedit.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_pathedit.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_place.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_place.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_preflight.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_preflight.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_presets.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_presets.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_project.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_project.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_render.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_render.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_response.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_response.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_side.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_side.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_snapshot.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_snapshot.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_sources.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_sources.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_stage.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_stage.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_store.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_store.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_strip.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_strip.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_text.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_text.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_timing.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_timing.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_transform.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_transform.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_view.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_view.lua</source>
+        <source file="Temper_Orbit/lib/temper_orbit_view3d.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_orbit_view3d.lua</source>
+        <source file="Temper_Orbit/lib/temper_platform.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_platform.lua</source>
+        <source file="Temper_Orbit/lib/temper_sha256.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_sha256.lua</source>
+        <source file="Temper_Orbit/lib/temper_theme.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_theme.lua</source>
+        <source file="Temper_Orbit/lib/temper_verify.lua">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/lib/temper_verify.lua</source>
+        <source type="extension" platform="win64" file="FX/temper_orbit.clap">https://raw.githubusercontent.com/tempertools/temper-tools/main/scripts/Temper/Temper_Orbit/bin/win64/temper_orbit.clap</source>
       </version>
     </reapack>
   </category>
