@@ -1,0 +1,266 @@
+noindex: true
+version: 0.1.0
+author: Temper Tools
+desc:Temper Helix Audition Engine
+// Temper HELIX's audition player (design 2026-12-21 D-03, section 6). Lives at the
+// END of the master Monitor FX chain (D-22) and ADDS its output to the chain's audio.
+// The Lua side (lib/temper_helix_engine.lua) writes whole buffers into gmem at the
+// DEVICE rate: the reference and each fitted layer as its own buffer. This plugin sums
+// the layers at their frame offsets with per-slot gain words (5 ms ramps), so mute and
+// solo are one gain word and the layers are sample-aligned by construction. A/B is a
+// crossfade (8 ms) between that sum and the reference at the same position.
+//
+// Nothing here allocates or frees: Lua owns the data area (first fit) and only flips a
+// slot to a buffer whose load is complete. A flip is LATCHED: Lua writes the whole
+// staging (reference, 16 slots, length, A/B), then bumps COMMIT; this plugin copies the
+// staging in the first block that sees the new COMMIT, so every slot of a pass goes
+// live in the same block. A slot whose buffer changes while it is heard crossfades from
+// the old buffer to the new one over 5 ms (no splice); SAFE tells Lua when no crossfade
+// still reads an old buffer, so its memory can go to another load.
+//
+// gmem protocol -- LOCKSTEP with temper_helix_engine.lua M.G. Change a slot or PROTO
+// in both files, same commit.
+//    0 PROTO (=3, written in @init)       10 COMMIT (Lua: serial, the last write of a flip)
+//    1 SRATE (device rate)                11 COMMIT_ACK (serial copied)
+//    2 BLOCKS (proof of life)             12 POSITION (frames on the timeline)
+//    3 BEAT (+1 per Lua tick; 0.5 s       13 PLAYING
+//      unchanged => fade out and stop)    14 PLAY_ACK (last PLAY serial taken)
+//    4 PLAY (serial: start; a 15 ms       15 LENGTH (staged: timeline frames)
+//      crossfade when already playing)    16..18 REF base, frames, chans (staged)
+//    5 PLAY_POS (frames)                  19 SAFE (COMMIT serial no crossfade reads before)
+//    6 STOP (serial: 5 ms fade out)       20 STOP_ACK
+//    7 SEEK (serial: moves, never starts)  9 AB (staged: 0 result, 1 reference)
+//    8 SEEK_POS (frames)                  21 PLAY_END (frames, read with PLAY; 0 = none:
+//                                            the play stops there, its 5 ms fade ending at it)
+//   32 + 6*i: slot i (0..15) base, frames, offset (frames), chans, gain target, shape (staged)
+//     shape: 0, or where the slot's volume path lies: its first frame, frames a step, how many
+//     gains, then the gains; straight between them, held at both ends (S4 D-72)
+//   data area: 256 .. 33,000,000
+// No exponent literals (EEL2).
+
+options:gmem=Temper_Helix
+
+in_pin:in 1
+in_pin:in 2
+out_pin:out 1
+out_pin:out 2
+
+@init
+ext_noinit = 1;               // a transport start must not reset a running audition
+PROTO = 3;                    // 2: PLAY_END (S2 play_span); 3: a slot's shape word
+NSLOT = 16;
+G_SLOT0 = 32;
+// local memory: the current descriptor, the old one a flip fades from, gains, fades
+sbase = 0;   sfr = 16;  soff = 32;  sch = 48;
+obase = 64;  ofr = 80;  ooff = 96;  och = 112;
+sgt = 128;   sg = 144;  sx = 160;  ssh = 176;  osh = 192;
+i = 0;
+loop(NSLOT,
+  sbase[i] = 0; sfr[i] = 0; soff[i] = 0; sch[i] = 2;
+  obase[i] = 0; ofr[i] = 0; ooff[i] = 0; och[i] = 2;
+  sgt[i] = 0; sg[i] = 0; sx[i] = 1; ssh[i] = 0; osh[i] = 0;
+  i += 1;
+);
+rbase = 0; rfr = 0; rch = 2; len = 0;
+obr = 0; ofrr = 0; orch = 2; rx = 1;   // the reference before a change of it, and the fade between them
+ab_t = 0; ab_x = 0;
+playing = 0; pg = 0; pgt = 0;
+pos = 0; posB = 0; hx = -1;            // hx >= 0: a seek crossfade from pos to posB
+play_end = 0;                          // > 0: the timeline frame the play fades out at
+commit_ack = -1; play_ack = gmem[4]; stop_ack = gmem[6]; seek_ack = gmem[7];
+beat_last = -1; beat_age = 0; blocks = 0; blk_t = time_precise();
+g_inc  = 1 / (0.005 * srate);         // slot gain ramps and flips: 5 ms
+p_inc  = 1 / (0.005 * srate);         // play fade in, stop fade out: 5 ms
+p_len  = 0.005 * srate;               // that fade in samples: an end point starts it this early
+ab_inc = 1 / (0.008 * srate);         // A/B: 8 ms
+hx_inc = 1 / (0.015 * srate);         // seek: 15 ms
+tL = 0; tR = 0; mL = 0; mR = 0;
+gmem[0] = PROTO;
+gmem[1] = srate;
+
+// One buffer at timeline frame p -> tL, tR (0 outside it). Mono plays on both sides;
+// more than two channels play channels 1 and 2. sh > 0: under the volume path that lies there.
+function rd(b, fr, of, ch, sh, p) local(k, x, n, j, v) (
+  k = p - of;
+  (fr > 0 && k >= 0 && k < fr) ? (
+    v = 1;
+    sh > 0 ? (
+      n = gmem[sh + 2];
+      x = (k - gmem[sh]) / gmem[sh + 1];
+      x <= 0 ? v = gmem[sh + 3] : x >= n - 1 ? v = gmem[sh + 2 + n] : (
+        j = floor(x);
+        v = gmem[sh + 3 + j];
+        v += (gmem[sh + 4 + j] - v) * (x - j);
+      );
+    );
+    ch <= 1 ? (
+      tL = gmem[b + k]; tR = tL;
+    ) : (
+      k *= ch; tL = gmem[b + k]; tR = gmem[b + k + 1];
+    );
+    tL *= v; tR *= v;
+  ) : (
+    tL = 0; tR = 0;
+  );
+);
+
+// The layer sum at timeline frame p -> mL, mR.
+function mixat(p) local(i, aL, aR, g, x, nL, nR) (
+  aL = 0; aR = 0; i = 0;
+  loop(NSLOT,
+    g = sg[i];
+    g > 0 ? (
+      x = sx[i];
+      rd(sbase[i], sfr[i], soff[i], sch[i], ssh[i], p);
+      x < 1 ? (
+        nL = tL; nR = tR;
+        rd(obase[i], ofr[i], ooff[i], och[i], osh[i], p);
+        tL = tL * (1 - x) + nL * x;
+        tR = tR * (1 - x) + nR * x;
+      );
+      aL += g * tL; aR += g * tR;
+    );
+    i += 1;
+  );
+  mL = aL; mR = aR;
+);
+
+// Result and reference blended by the A/B fade at timeline frame p -> mL, mR.
+function outat(p) local(nL, nR) (
+  ab_x < 1 ? mixat(p) : (mL = 0; mR = 0;);
+  ab_x > 0 ? (
+    rd(rbase, rfr, 0, rch, 0, p);
+    rx < 1 ? (
+      nL = tL; nR = tR;
+      rd(obr, ofrr, 0, orch, 0, p);
+      tL = tL * (1 - rx) + nL * rx;
+      tR = tR * (1 - rx) + nR * rx;
+    );
+    mL = mL * (1 - ab_x) + tL * ab_x;
+    mR = mR * (1 - ab_x) + tR * ab_x;
+  );
+);
+
+@block
+blocks += 1;
+gmem[2] = blocks;
+gmem[1] = srate;
+// a gap in the blocks (the device was stopped): Lua may have given the old buffers away
+// meanwhile (temper_helix_engine.lua free_limbo), so a flip copied now never fades from them
+t_now = time_precise();
+resumed = (t_now - blk_t) > 0.2;
+blk_t = t_now;
+
+// Heartbeat: the Lua side bumps BEAT every tick; half a second of silence means the
+// script is gone -- never leave sound running.
+beat = gmem[3];
+beat != beat_last ? (beat_last = beat; beat_age = 0;) : (beat_age += samplesblock);
+playing && beat_age > 0.5 * srate ? pgt = 0;
+
+// A latched flip: the whole staging, copied in this one block.
+c = gmem[10];
+c != commit_ack ? (
+  i = 0;
+  loop(NSLOT,
+    j = G_SLOT0 + i * 6;
+    nb = gmem[j]; nf = gmem[j + 1]; no = gmem[j + 2]; nc = gmem[j + 3]; ns = gmem[j + 5];
+    nc < 1 ? nc = 1;
+    (nb != sbase[i] || nf != sfr[i] || no != soff[i] || nc != sch[i] || ns != ssh[i]) ? (
+      obase[i] = sbase[i]; ofr[i] = sfr[i]; ooff[i] = soff[i]; och[i] = sch[i]; osh[i] = ssh[i];
+      sbase[i] = nb; sfr[i] = nf; soff[i] = no; sch[i] = nc; ssh[i] = ns;
+      // fade from the old buffer to the new one while the slot is heard; a silent
+      // slot simply takes the new buffer
+      sx[i] = (playing && sg[i] > 0 && !resumed) ? 0 : 1;
+    );
+    sgt[i] = nf > 0 ? gmem[j + 4] : 0;
+    i += 1;
+  );
+  nb = gmem[16]; nf = gmem[17]; nc = gmem[18]; nc < 1 ? nc = 1;
+  (nb != rbase || nf != rfr || nc != rch) ? (
+    obr = rbase; ofrr = rfr; orch = rch;
+    rbase = nb; rfr = nf; rch = nc;
+    rx = (playing && ab_x > 0 && !resumed) ? 0 : 1;
+  );
+  len = gmem[15];
+  ab_t = gmem[9] >= 0.5 ? 1 : 0;
+  commit_ack = c;
+  gmem[11] = c;
+);
+
+// STOP before PLAY in the same block, so stop-then-play plays.
+gmem[6] != stop_ack ? (stop_ack = gmem[6]; gmem[20] = stop_ack; pgt = 0;);
+
+ps = gmem[4];
+ps != play_ack ? (
+  play_ack = ps;
+  np = gmem[5];
+  (playing && pg > 0) ? (
+    hx >= 0.5 ? pos = posB;     // a new start inside a seek fade: from the nearer head
+    posB = np; hx = 0;
+  ) : (
+    pos = np; hx = -1; pg = 0;
+  );
+  playing = 1; pgt = 1;
+  play_end = gmem[21];
+  gmem[14] = ps;
+);
+
+ss = gmem[7];
+ss != seek_ack ? (
+  seek_ack = ss;
+  np = gmem[8];
+  (playing && pg > 0) ? (hx >= 0.5 ? pos = posB; posB = np; hx = 0;) : (pos = np;);
+);
+
+// SAFE: no flip crossfade still reads an old buffer.
+busy = rx < 1; i = 0;
+loop(NSLOT, sx[i] < 1 ? busy = 1; i += 1;);
+busy == 0 ? gmem[19] = commit_ack;
+
+gmem[12] = pos;
+gmem[13] = playing;
+
+@sample
+playing ? (
+  // ramps, once per sample
+  i = 0;
+  loop(NSLOT,
+    g = sg[i]; gt = sgt[i];
+    g < gt ? (g += g_inc; g > gt ? g = gt;) : g > gt ? (g -= g_inc; g < gt ? g = gt;);
+    sg[i] = g;
+    sx[i] < 1 ? (sx[i] += g_inc; sx[i] > 1 ? sx[i] = 1;);
+    i += 1;
+  );
+  rx < 1 ? (rx += g_inc; rx > 1 ? rx = 1;);
+  ab_x < ab_t ? (ab_x += ab_inc; ab_x > ab_t ? ab_x = ab_t;)
+  : ab_x > ab_t ? (ab_x -= ab_inc; ab_x < ab_t ? ab_x = ab_t;);
+  pg < pgt ? (pg += p_inc; pg > pgt ? pg = pgt;) : pg > pgt ? (pg -= p_inc; pg < pgt ? pg = pgt;);
+
+  outat(pos);
+  oL = mL; oR = mR;
+  hx >= 0 ? (
+    outat(posB);
+    oL = oL * (1 - hx) + mL * hx;
+    oR = oR * (1 - hx) + mR * hx;
+    hx += hx_inc;
+    posB += 1;
+    hx >= 1 ? (pos = posB - 1; hx = -1;);
+  );
+  pos += 1;
+  // an end point (play_span): the fade out starts p_len samples early, so it is silent there
+  play_end > 0 && pgt > 0 && (hx >= 0 ? posB : pos) >= play_end - p_len ? pgt = 0;
+
+  spl0 += oL * pg;
+  spl1 += oR * pg;
+
+  // faded out after a stop, or past the end of the timeline
+  (pgt == 0 && pg == 0) || (len > 0 && pos >= len && hx < 0) ? (
+    playing = 0; pg = 0; pgt = 0; hx = -1;
+  );
+) : (
+  // not playing: gains, flips and A/B settle at once, so nothing waits on a fade
+  i = 0;
+  loop(NSLOT, sg[i] = sgt[i]; sx[i] = 1; i += 1;);
+  ab_x = ab_t;
+  rx = 1;
+);
