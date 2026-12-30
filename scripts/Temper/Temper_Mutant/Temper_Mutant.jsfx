@@ -1,0 +1,722 @@
+noindex: true
+version: 0.6.0
+author: Temper Tools
+desc:Temper Mutant Engine
+// Temper MUTANT's sound: one sound leads, up to five on the rim give it their material. The engine is the owner's choice
+// from the blind test of 2026-12-25 ("Full"); its reference is tests/probes/mutant/ref/mutant_ref.c.
+//
+// Everything in here runs at 48 kHz, whatever the device runs at: he chose the sound at that rate, and a frame of 2048 is
+// another sound at 96 kHz. At any other rate the output is converted. One step ("hop") makes 512 samples.
+//
+// A pass is PATH_N hops: the lead, then 0.35 s. Its last 8 hops are silent and hold the start of the next pass, one piece
+// a hop, so that no block carries it whole. Every pass starts from the same state: the same path gives the same sound.
+//
+// State 3: REAPER's cursor is the clock. play_position is the place of the block's END in the project, whatever delay the
+// plug-ins before it have (measured, tests/probes/mutant/README.md). A pass starts where the cursor meets the lead's first
+// sample, to the sample, in any part of a block, and ends where the cursor jumps. What it starts from stands ready in a
+// second bank, made a piece at a time beforehand.
+//
+// gmem protocol, LOCKSTEP with lib/temper_mutant_engine.lua M.G. Change a word or PROTO in both files, in one commit.
+//    0 PROTO        1 SRATE (device)    2 BLOCKS (proof of life)     3 BEAT (moves with the script; 2 s without: stop)
+//    4 COMMIT (serial, written last)    5 COMMIT_ACK (nothing older is read any more)
+//    6 RUN (serial) 7 RUN_ACK           8 MODE of that run: 0 stop, 1 play from the start, 2 hear sound SOLO_K alone,
+//      3 wait for REAPER's cursor
+//    9 NRIM  10 FLAGS  11 SHAPE  12 SMOOTH_MS  13 BITE  14 GAP (samples after the lead)
+//   15 X  16 Y  17 PATH (x, y a hop)  18 PATH_N  19 TOUCH (1: the point is at X, Y and is written into PATH)
+//   20 FREE (serial: a point that was let go no longer holds)
+//   21 FINISH (1: limiter, and the rim fades after the lead; 0 only when compared with the reference)
+//   22 GAIN (heard only, never recorded)  23 SOLO_GAIN  24 SOLO_K
+//   25 STATE (0 at rest, 1 playing, 2 alone, 3 by REAPER's cursor)  26 HOP that is heard  27 SOFT (1: COMMIT takes sounds in while it plays,
+//      2: it is read at once and comes in between two passes, with the same lead; COMMIT_ACK says when. Not while TOUCH is 1)
+//   28..33 the share of each sound now
+//   34 FRAME_MAX  35 BLOCK_MAX  36 BUSY_S  37 BUSY_N (samples)  38 LIVE (the RUN whose first sample is in this block)
+//   39 ONCE (1: at rest after this pass, 0: over and over; read with a RUN of mode 1 and before the end of each pass)
+//   40 TIMES  41 TIMES_CAP  42 TIMES_N (seconds a frame, for measuring)   43 PEAKS (the loudest sample of each hop)
+//   44 TAG (what the passes of the next RUN carry)   45 NEXT (the COMMIT with SOFT 2 that was read and waits: its words may be written over)
+//   46 NEXT_TAG (what the passes carry from that COMMIT on)
+//   48 + 8 b, record buffer b (0, 1): BASE (L, R a sample), PLAYED (x, y a hop), CAP (hops),
+//      FULL (set here, cleared by the script), HOPS, TAG, WHOLE (1: the pass went to its end), SEQ (counts the passes)
+//   64 + 16 k, sound k (0: the lead): see M.put in the script
+//  160 CUE (1: whenever REAPER plays, its cursor is the clock, also for a run of mode 1; written last)
+//  161 CUE_AT, the project second of the lead's first sample   162 CUE_A  163 CUE_B: heard between these two seconds
+//  164 LOOP_A  165 LOOP_B (not above LOOP_A: no loop)   166 CUE_FROM: where REAPER would start now
+//  167 CUE_L  168 CUE_R, the gain in state 3   169 PASS (a pass is under way in state 3: 1 heard, 2 kept as well)
+//   from 4096: the sounds and buffers
+// No exponent literals (EEL2). Names ignore case: a local hides a table of the same name.
+
+options:gmem=Temper_Mutant
+
+in_pin:in 1
+in_pin:in 2
+out_pin:out 1
+out_pin:out 2
+
+@init
+ext_noinit = 1; ext_nodenorm = 1;               // nodenorm: REAPER adds nothing to the signal against tiny numbers
+NN = 2048; HP = 512; CS = 64; NB = 32; NQ = 192; HPI = $pi / 2; LN = 0.11512925465;
+// names ignore case here: a local called own would hide OWN. Local memory; the two transform buffers do not cross a 65,536 boundary
+XF = 0; FO = 4096; RING = 8192;                 // ring of sound k: RING + 4096 (k - 1): L, then R
+OLAL = 32768; OLAR = 34816; WINB = 36864; BINB = 38912; BINF = 40000; KWB = 41100;
+OWN = 41200; POSR = 41500;                      // per sound 32 steps: own level, position
+DEV = 41800; SCL = 41840; STM = 41880; SMS = 41920; ST1 = 41960; SV = 42000; SC = 42040; SH = 42080;
+SA = 42120; SB = 42160; SM = 42200; QA = 42240; QB = 42440; QX = 42640;
+HEAD = 42840;                                   // per sound 8: position, old position, fade left, fade length, next hit
+DSC = 42900;                                    // the descriptors, 16 per sound, as of the last COMMIT
+NDSC = 43000;                                   // those of the COMMIT that waits for the next pass; the two change places
+COLR = 43100;                                   // the colour of a rim sound
+NEED = 43200; EDGE = 43240;                     // the limiter: what 16 pieces of 64 samples need, its gain at their edges
+FIFO = 81920; FSIZE = 16384;                    // L, R per frame
+HOLD = 61440; NEXT = 62464;                     // the hop that is heard next and the one after it, L, R
+SINC = 65536; TAPS = 32; PHASES = 256;
+NPRE = 8;                                       // the hops that start a pass
+// the second bank: what the next pass starts from
+bRING = 131072; bOLAL = bRING + 20480; bOLAR = bRING + 22528; bNEXT = bRING + 24576; bOWN = bRING + 25600; bPOSR = bRING + 25856; bHEAD = bRING + 26112;
+
+function dbof(p) ( 10 * log10(max(p, 0.00000000000001)) );
+
+i = 0;
+loop(NN, WINB[i] = sin($pi * (i + 0.5) / NN); i += 1;);
+llo = log(50); lhi = log(17000);
+i = 0;
+loop(NB,
+  frq = exp(llo + (lhi - llo) * i / (NB - 1));
+  hpw = frq * frq / (frq * frq + 38 * 38); hpw *= hpw;
+  uu = frq / 1700; uu *= uu;
+  KWB[i] = hpw * (1 + 2.51 * uu * uu) / (1 + uu * uu);
+  i += 1;
+);
+i = 0;
+loop(NN / 2 + 1,
+  frq = i * 48000 / NN;
+  uu = (log(max(frq, 1)) - llo) / (lhi - llo) * (NB - 1);
+  uu = min(max(uu, 0), NB - 1.0001);
+  BINB[i] = floor(uu); BINF[i] = uu - floor(uu);
+  i += 1;
+);
+
+// ---- a colour that moves instead of fading ----
+function normc(c) local(b, t) (
+  t = 0; b = 0;
+  loop(NB, t += exp(c[b] * 2 * LN) * KWB[b]; b += 1;);
+  t = dbof(t); b = 0;
+  loop(NB, c[b] -= t; b += 1;);
+);
+function quant(c, x) local(b, q, u, tot) (
+  b = 0; SC[0] = 0;
+  loop(NB, SV[b] = exp(c[b] * LN); SC[b + 1] = SC[b] + SV[b]; b += 1;);
+  tot = SC[NB]; b = 0; q = 0;
+  loop(NQ,
+    u = (q + 0.5) / NQ * tot;
+    while (b < NB - 1 && SC[b + 1] < u) ( b += 1; );
+    x[q] = b - 0.5 + (u - SC[b]) / max(SV[b], 0.000000001);
+    q += 1;
+  );
+);
+function deposit(x, o) local(b, q, p, f, a, c) (
+  memset(SH, 0, NB);
+  q = 0;
+  loop(NQ, p = min(max(x[q], 0), NB - 1.001); b = floor(p); f = p - b; SH[b] += 1 - f; SH[b + 1] += f; q += 1;);
+  b = 0;
+  loop(NB,
+    a = b > 0 ? SH[b - 1] : SH[b]; c = b < NB - 1 ? SH[b + 1] : SH[b];
+    o[b] = 2 * dbof((0.25 * a + 0.5 * SH[b] + 0.25 * c) / NQ + 0.0001);
+    b += 1;
+  );
+);
+function between(a, b, m, o) local(q) (
+  m <= 0 ? memcpy(o, a, NB) : m >= 1 ? memcpy(o, b, NB) : (
+    quant(a, QA); quant(b, QB); q = 0;
+    loop(NQ, QX[q] = (1 - m) * QA[q] + m * QB[q]; q += 1;);
+    deposit(QA, SA); deposit(QB, SB); deposit(QX, SM); normc(SA); normc(SB); normc(SM);
+    q = 0;
+    loop(NB, o[q] = SM[q] + (1 - m) * (a[q] - SA[q]) + m * (b[q] - SB[q]); q += 1;);
+    normc(o);
+  );
+);
+
+// ---- a sound on the rim as an endless, levelled stream ----
+function wrap(x) ( x - floor(x / per) * per );
+
+// one sample of the current sound at p, levelled -> tL, tR
+function rd(p, w) local(ci, f, a, d, c, j) (
+  p >= 0 && p < sn ? (
+    ci = p >> 6; f = (p & 63) / CS;
+    j = sct + 2 * ci;
+    a = gmem[j]; c = gmem[j + 1];
+    ci + 1 < snc ? (a += (gmem[j + 2] - a) * f; c += (gmem[j + 3] - c) * f;);
+    d = w * exp((c - max(a, sflo)) * LN);
+    j = sau + 2 * p;
+    tL += gmem[j] * d; tR += gmem[j + 1] * d;
+  );
+);
+
+function stream(k, t) local(h, ds, c, lp, st, nx, to, q, rl, rr, ow, ps, w, ci, hits) (
+  ds = DSC + 16 * k; h = HEAD + 8 * k;
+  sau = ds[0]; sn = ds[1]; sct = ds[2]; snc = ds[3]; sflo = ds[8] - 26;
+  rl = RING + 4096 * (k - 1); rr = rl + NN; ow = OWN + 32 * k; ps = POSR + 32 * k;
+  memcpy(rl, rl + HP, NN - HP); memcpy(rr, rr + HP, NN - HP); memcpy(ow, ow + 8, 24); memcpy(ps, ps + 8, 24);
+  hits = (flags & 4) && shape > 0.05 && ds[9] && ds[11] > 0 && DSC[11] > 0;
+  q = NN - HP; c = 0;
+  loop(8,
+    hits ? (
+      lp = wrap(t + c * CS + 192); ci = floor(lp / CS);       // 4 ms ahead of the lead's hit
+      ci < DSC[3] && gmem[DSC[14] + 3 * ci + 2] ? (
+        to = gmem[ds[10] + h[4] % ds[11]] * CS - 192;
+        h[4] += 1;
+        h[1] = h[0]; h[0] = max(to, 0); h[2] = 192; h[3] = 192;
+      );
+    );
+    st = 0;
+    while (st < ds[13] - 1 && gmem[ds[12] + 2 * st + 1] < h[0]) ( st += 1; );
+    h[2] <= 0 && (h[0] + 1024 >= gmem[ds[12] + 2 * st + 1] || h[0] >= sn - 1100) ? (
+      nx = (st + 1) % ds[13];
+      to = gmem[ds[12] + 2 * nx] + (ds[9] ? 2880 : 0);
+      to > gmem[ds[12] + 2 * nx + 1] - 4096 ? to = gmem[ds[12] + 2 * nx];
+      h[1] = h[0]; h[0] = to; h[2] = 1024; h[3] = 1024;
+    );
+    loop(CS,
+      tL = 0; tR = 0;
+      h[2] > 0 ? (
+        w = HPI * (1 - h[2] / h[3]);
+        rd(h[0], sin(w)); rd(h[1], cos(w));
+        h[2] -= 1;
+      ) : rd(h[0], 1);
+      rl[q] = tL; rr[q] = tR; q += 1;
+      h[0] += 1; h[1] += 1;
+      h[0] >= sn ? h[0] = gmem[ds[12]];
+    );
+    ci = min(floor(h[0] / CS), snc - 1);
+    ow[24 + c] = gmem[sct + 2 * ci]; ps[24 + c] = h[0];
+    c += 1;
+  );
+);
+
+// ---- the lead's level path and its own attack, worked out ahead by temper_mutant_analyse.lua ----
+function lead_level(p) ( p >= 0 && p < DSC[1] ? gmem[DSC[14] + 3 * floor(p / CS)] : -140 );
+function bite_at(p) ( p >= 0 && p < DSC[1] ? gmem[DSC[14] + 3 * floor(p / CS) + 1] * bite * shape : 0 );
+
+// the filled transform buffer XF, coloured by DEV, onto the sum FO
+function add_spectrum() local(b, p, q, g, j) (
+  fft(XF, NN); fft_permute(XF, NN);
+  g = DEV[0]; FO[0] += g * XF[0]; FO[1] += g * XF[1];
+  b = 1; p = 2; q = 2 * NN - 2;
+  loop(NN / 2 - 1,
+    j = DEV + BINB[b];
+    g = j[0]; g += (j[1] - g) * BINF[b];
+    FO[p] += g * XF[p]; FO[p + 1] += g * XF[p + 1];
+    FO[q] += g * XF[q]; FO[q + 1] += g * XF[q + 1];
+    b += 1; p += 2; q -= 2;
+  );
+  j = DEV + BINB[b]; g = j[0] + (j[1] - j[0]) * BINF[b];
+  FO[p] += g * XF[p]; FO[p + 1] += g * XF[p + 1];
+);
+
+function lead_part() local(p, u, b0, b1, bb, v, lau, lnn) (
+  lau = DSC[0]; lnn = DSC[1]; p = wrap(t0); u = 0;
+  loop(NN / CS,
+    flags & 32 ? (b0 = bite_at(p); b1 = (bite_at(p + CS) - b0) / CS;) : (b0 = 0; b1 = 0;);
+    bb = b0;
+    loop(CS,
+      p < lnn ? (
+        v = max(w0, bb) * WINB[u];
+        XF[2 * u] = gmem[lau + 2 * p] * v; XF[2 * u + 1] = gmem[lau + 2 * p + 1] * v;
+      ) : (XF[2 * u] = 0; XF[2 * u + 1] = 0;);
+      u += 1; bb += b1; p += 1; p >= per ? p -= per;
+    );
+  );
+);
+
+// after its end the lead no longer holds the others down when Shape is low: they fade in 250 ms
+function tail(p) local(x) (
+  !finish || p < DSC[1] ? 1 : (x = (p - DSC[1]) / 12000; x < 1 ? (x = cos(x * HPI); x * x) : 0;);
+);
+
+function rim_part(k, wk) local(c, p, lv, e, g0, g1, g, u, rl, rr, ds) (
+  ds = DSC + 16 * k; rl = RING + 4096 * (k - 1); rr = rl + NN; c = 0; u = 0;
+  loop(NN / CS + 1,
+    p = wrap(t0 + c * CS);
+    e = lead_level(p);
+    lv = max(OWN[32 * k + min(c, NN / CS - 1)] - ds[7] + DSC[7], e - 60);
+    g1 = exp((shape * e + (1 - shape) * lv) * LN) * wk * tail(p);
+    c > 0 ? (
+      g = g0; g0 = (g1 - g0) / CS;
+      loop(CS, e = g * WINB[u]; XF[2 * u] = rl[u] * e; XF[2 * u + 1] = rr[u] * e; u += 1; g += g0;);
+    );
+    g0 = g1; c += 1;
+  );
+);
+
+// the colour of rim sound k in the middle of the frame, as far as Shape follows it
+function rim_col(k, o) local(b, cb, mb) (
+  cb = DSC[16 * k + 4] + NB * min(floor(POSR[32 * k + 16] / HP), DSC[16 * k + 5] - 1); mb = DSC[16 * k + 6];
+  b = 0;
+  loop(NB, o[b] = shape < 1 ? shape * gmem[cb + b] + (1 - shape) * gmem[mb + b] : gmem[cb + b]; b += 1;);
+);
+
+// how far each band has to move from colour c to the target, as a gain
+function dev_from(c) local(b) (
+  b = 0;
+  loop(NB, DEV[b] = exp(min(max(STM[b] - c[b], -20), 14) * LN); b += 1;);
+);
+
+function frame() local(k, b, u, a, q, r, th, amt, f, ri, rj, wi, wj, s, lf, col) (
+  a = 1 - exp(-HP / (smooth * 0.001 * 48000));
+  sx += a * (px - sx); sy += a * (py - sy);
+  r = sqrt(sx * sx + sy * sy); th = atan2(sx, sy); th < 0 ? th += 2 * $pi;    // 0 = up, clockwise
+  amt = nrim < 1 ? 0 : min(max((r - 0.06) / 0.88, 0), 1);
+  ri = 1; rj = 1; f = 0;
+  nrim > 1 ? (
+    a = th / (2 * $pi) * nrim; k = floor(a); k >= nrim ? (k = 0; a -= nrim;);
+    f = min(max((a - k - 0.06) / 0.88, 0), 1);
+    ri = 1 + k; rj = 1 + (k + 1) % nrim;
+  );
+  k = 1; loop(nrim, stream(k, t0 + NN - HP); k += 1;);
+  w0 = cos(amt * HPI); s = sin(amt * HPI); wi = 0; wj = 0;
+  amt > 0 ? (ri == rj ? wi = s : (wi = s * cos(f * HPI); wj = s * sin(f * HPI);););
+  memcpy(OLAL, OLAL + HP, NN - HP); memcpy(OLAR, OLAR + HP, NN - HP);
+  memset(OLAL + NN - HP, 0, HP); memset(OLAR + NN - HP, 0, HP);
+  col = (flags & 2) && amt > 0;
+  col ? (
+    // colours at the middle of the frame
+    lf = min(floor(wrap(t0 + NN / 2) / HP), DSC[5] - 1);
+    b = 0; loop(NB, SCL[b] = gmem[DSC[4] + NB * lf + b]; SA[b] = gmem[DSC[16 * ri + 6] + b]; SB[b] = gmem[DSC[16 * rj + 6] + b]; b += 1;);
+    memcpy(ST1, SA, NB); memcpy(STM, SB, NB);
+    between(ST1, STM, ri == rj ? 0 : f, SMS);
+    b = 0;
+    loop(NB,
+      ST1[b] = SMS[b];
+      flags & 8 ? (
+        a = 0; q = 0; u = -3;
+        loop(7, b + u >= 0 && b + u < NB ? (r = 4 - abs(u); a += r * (SCL[b + u] - gmem[DSC[6] + b + u]); q += r;); u += 1;);
+        ST1[b] += shape * min(max(a / q, -18), 14);
+      );
+      b += 1;
+    );
+    normc(ST1);
+    between(SCL, ST1, amt, STM);
+  ) : (b = 0; loop(NB, DEV[b] = 1; b += 1;););
+  memset(FO, 0, 2 * NN);
+  w0 > 0.0001 || (flags & 32) ? (
+    lead_part();
+    col ? dev_from(SCL);
+    add_spectrum();
+  );
+  k = ri; s = wi;
+  loop(2,
+    s > 0.0001 ? (
+      rim_part(k, s);
+      col ? (rim_col(k, COLR); dev_from(COLR););
+      add_spectrum();
+    );
+    k = rj; s = wj;
+  );
+  fft_ipermute(FO, NN); ifft(FO, NN);
+  u = 0;
+  loop(NN, a = WINB[u] * 0.5 / NN; OLAL[u] += FO[2 * u] * a; OLAR[u] += FO[2 * u + 1] * a; u += 1;);
+  t0 += HP;
+  behind ? 0 : (
+    k = 0; loop(6, gmem[28 + k] = 0; k += 1;);
+    gmem[28] = w0; gmem[28 + ri] += wi; ri != rj ? gmem[28 + rj] += wj;
+  );
+);
+
+function memcpy_from(d, g) local(i) ( i = 0; loop(16, d[i] = gmem[g + i]; i += 1;); );
+
+// ---- other sounds from the next pass on ----
+// What waits lies in NDSC, nnrim, nflags. The second bank is made from it, and it comes in when a pass begins.
+function other_set() local(t) (
+  t = DSC; DSC = NDSC; NDSC = t; t = nrim; nrim = nnrim; nnrim = t; t = flags; flags = nflags; nflags = t;
+);
+function read_next() local(k) (
+  nnrim = min(gmem[9], 5); nflags = gmem[10]; ntag = gmem[46]; k = 0;
+  loop(nnrim + 1, memcpy_from(NDSC + 16 * k, 64 + 16 * k); k += 1;);
+  next_seen = commit_now; bk_commit = -1; gmem[45] = next_seen;
+);
+function due() ( next_seen > 0 && gmem[19] != 1 ? 1 : 0; );      // under his hand the sounds stay
+function turn_over() ( other_set(); commit_seen = next_seen; tag_seen = ntag; next_seen = 0; gmem[5] = commit_seen; );
+
+// the table for another device rate: a windowed sinc, 32 samples, 256 places between two of them, each summing to 1
+function bessel(x) local(s, t, n) ( s = 1; t = 1; n = 1; loop(24, t *= (x / 2 / n) * (x / 2 / n); s += t; n += 1;); s );
+function make_sinc(cut) local(p, t, x, w, s, c) (
+  p = 0;
+  loop(PHASES + 1,
+    c = SINC + p * TAPS; s = 0; t = 0;
+    loop(TAPS,
+      x = t - (TAPS / 2 - 1) - p / PHASES;
+      w = x / (TAPS / 2); w = abs(w) < 1 ? bessel(8 * sqrt(1 - w * w)) / bessel(8) : 0;
+      x = $pi * x * cut; c[t] = w * (abs(x) < 0.000001 ? 1 : sin(x) / x); s += c[t]; t += 1;
+    );
+    t = 0; loop(TAPS, c[t] /= s; t += 1;);
+    p += 1;
+  );
+);
+
+// ---- a pass ----
+function take_next() local(i) ( i = 0; loop(HP, NEXT[2 * i] = OLAL[i]; NEXT[2 * i + 1] = OLAR[i]; i += 1;); );
+function clear_sound(k) local(h) (
+  h = HEAD + 8 * k; memset(h, 0, 8); memset(RING + 4096 * (k - 1), 0, 4096); memset(OWN + 32 * k, 0, 32); memset(POSR + 32 * k, 0, 32);
+  h[4] = DSC[16 * k + 15]; h[0] = gmem[DSC[16 * k + 12] + 2 * DSC[16 * k + 14]];
+);
+
+// where the point is for hop j: under his hand, held where he let go, or on the path
+function where(j) local(a, r) (
+  a = gmem[17] + 2 * j;
+  gmem[20] != free_seen ? (free_seen = gmem[20]; held = 0;);
+  gmem[19] == 1 ? (
+    touching == 0 ? (px = gmem[15]; py = gmem[16]; aimx = px; aimy = py; glide = 0;)
+    : gmem[15] != aimx || gmem[16] != aimy ? (aimx = gmem[15]; aimy = gmem[16]; glide = 3;);      // the script comes about every third hop
+    touching = 1; held = 1;
+  ) : touching = 0;
+  held ? (
+    glide > 0 ? (px += (aimx - px) / glide; py += (aimy - py) / glide; glide -= 1;);
+    gmem[a] = px; gmem[a + 1] = py;
+  ) : (px = gmem[a]; py = gmem[a + 1];);
+  r = sqrt(px * px + py * py); r > 1 ? (px /= r; py /= r;);
+);
+
+// piece s of what a pass starts from that starts at hop h; after the last one NEXT holds that hop
+function lay(s, h) local(k) (
+  s == 0 ? (
+    memset(OLAL, 0, NN); memset(OLAR, 0, NN);
+    k = 1; loop(nrim, clear_sound(k); k += 1;);
+  );
+  s < 4 ? (k = 1; loop(nrim, stream(k, h * HP - 2 * NN + (s + 1) * HP); k += 1;);) : (
+    s == 4 ? t0 = h * HP - (NN - HP);
+    frame();
+    s == 7 ? (take_next(); nx = px; ny = py;);
+  );
+);
+function prepare(s) (
+  s == 0 ? (per = DSC[1] + gmem[14]; gmem[19] != 1 ? held = 0; where(0); sx = px; sy = py;);
+  lay(s, 0);
+);
+
+function swap_bank() local(t) (
+  t = RING; RING = bRING; bRING = t; t = OLAL; OLAL = bOLAL; bOLAL = t; t = OLAR; OLAR = bOLAR; bOLAR = t;
+  t = NEXT; NEXT = bNEXT; bNEXT = t; t = OWN; OWN = bOWN; bOWN = t; t = POSR; POSR = bPOSR; bPOSR = t; t = HEAD; HEAD = bHEAD; bHEAD = t;
+  t = t0; t0 = bt0; bt0 = t; t = sx; sx = bsx; bsx = t; t = sy; sy = bsy; bsy = t; t = px; px = bpx; bpx = t; t = py; py = bpy; bpy = t;
+  t = nx; nx = bnx; bnx = t; t = ny; ny = bny; bny = t;
+);
+// one more piece of the second bank: hop bk_h, with the point where his hand is, or where the path says
+function make_bank() local(a, r) (
+  bk_s == 0 ? bk_next = due();
+  swap_bank(); bk_next ? other_set();
+  bk_s == 0 ? (
+    a = gmem[17] + 2 * bk_h; per = DSC[1] + gmem[14];
+    gmem[19] == 1 ? (px = gmem[15]; py = gmem[16];) : (px = gmem[a]; py = gmem[a + 1];);
+    bk_x = px; bk_y = py; bk_shape = shape; bk_smooth = smooth; bk_commit = commit_seen;
+    r = sqrt(px * px + py * py); r > 1 ? (px /= r; py /= r;);
+    sx = px; sy = py;
+  );
+  behind = 1; lay(bk_s, bk_h); behind = 0;
+  bk_s += 1;
+  bk_next ? other_set(); swap_bank();
+);
+// The second bank is wanted for hop h, in so many hops. Under his hand it is made anew once, shortly before it is needed;
+// otherwise whenever something it was made with has changed. What is begun is finished first, but for other sounds.
+function want_bank(h, soon) local(a) (
+  a = gmem[17] + 2 * h;
+  bk_h != h || bk_commit != commit_seen || (bk_s > 0 && bk_next != due()) ? (bk_h = h; bk_s = 0; bk_commit = commit_seen;)
+  : bk_s == NPRE && (gmem[19] == 1 ? (gmem[15] != bk_x || gmem[16] != bk_y) && soon >= 9 && soon < 11 + samplesblock * ratio / HP
+    : gmem[a] != bk_x || gmem[a + 1] != bk_y || shape != bk_shape || smooth != bk_smooth) ? bk_s = 0;
+);
+
+function close_record(whole) (
+  rec >= 0 ? (
+    gmem[48 + 8 * rec + 4] = rech; gmem[48 + 8 * rec + 5] = rec_tag; gmem[48 + 8 * rec + 6] = whole; gmem[48 + 8 * rec + 7] = seq;
+    gmem[48 + 8 * rec + 3] = 1;
+    seq += 1; rec = -1;
+  );
+);
+function open_record() (
+  rec = want == 0 ? -1 : gmem[48] > 0 && gmem[51] == 0 ? 0 : gmem[56] > 0 && gmem[59] == 0 ? 1 : -1;
+  rech = 0; rec_tag = tag_seen;
+);
+
+// one gain for both sides, straight between the edges of 64-sample pieces, never above what a piece needs, down within
+// 5 ms ahead of it, up in 130 ms. Below full scale it is 1 and the samples pass untouched.
+function limit() local(i, j, b, m, a, g, d, low) (
+  memcpy(NEED, NEED + 8, 8);
+  i = 0; b = NEXT; low = 1;
+  loop(8,
+    m = 0; loop(2 * CS, a = abs(b[0]); a > m ? m = a; b += 1;);
+    NEED[8 + i] = m > 1 ? 1 / m : 1; i += 1;
+  );
+  i = 0; loop(16, low = min(low, NEED[i]); i += 1;);
+  finish && (low < 1 || EDGE[8] < 1) ? (
+    EDGE[0] = EDGE[8]; i = 1;
+    loop(8,
+      g = min(EDGE[i - 1] + 0.01, 1); g = min(g, NEED[i - 1]);
+      j = 0; loop(8, i + j < 16 ? g = min(g, NEED[i + j] + j / 4); j += 1;);
+      EDGE[i] = g; i += 1;
+    );
+    i = 0; b = HOLD;
+    loop(8,
+      g = EDGE[i]; d = (EDGE[i + 1] - g) / CS;
+      loop(CS, b[0] *= g; b[1] *= g; b += 2; g += d;);
+      i += 1;
+    );
+  ) : EDGE[8] = 1;
+);
+
+function push_hop() local(i, j, k, q) (
+  j = fw & (FSIZE - 1); i = 0;
+  loop(HP, FIFO[2 * j] = HOLD[2 * i]; FIFO[2 * j + 1] = HOLD[2 * i + 1]; i += 1; j = (j + 1) & (FSIZE - 1););
+  fw += HP;
+  state != 2 && !over && gmem[43] > 0 ? (
+    i = 0; k = 0; loop(2 * HP, q = abs(HOLD[i]); q > k ? k = q; i += 1;);
+    gmem[gmem[43] + hop] = k;
+  );
+  rec >= 0 && rech < gmem[48 + 8 * rec + 2] ? (
+    k = gmem[48 + 8 * rec] + 2 * HP * rech; i = 0;
+    loop(2 * HP, gmem[k + i] = HOLD[i]; i += 1;);
+    q = gmem[48 + 8 * rec + 1] + 2 * rech; gmem[q] = hx; gmem[q + 1] = hy;
+    rech += 1;
+  );
+);
+
+// the next 512 samples into the FIFO
+function make_hop() (
+  t_f = time_precise();
+  state == 2 ? (
+    i = 0; j = DSC[16 * solo] + 2 * solo_at;
+    loop(HP, solo_at + i < DSC[16 * solo + 1] ? (HOLD[2 * i] = gmem[j]; HOLD[2 * i + 1] = gmem[j + 1];) : (HOLD[2 * i] = 0; HOLD[2 * i + 1] = 0;); i += 1; j += 2;);
+    solo_at += HP; push_hop();
+    solo_at >= DSC[16 * solo + 1] + 4096 ? want = 0;      // its end has been heard by then
+  ) : over ? (      // played once: silence until what is left of it has been heard
+    memset(HOLD, 0, 2 * HP); push_hop();
+  ) : (
+    hop == 0 && (state == 1 || keeps) ? open_record();
+    memcpy(HOLD, NEXT, 2 * HP); hx = nx; hy = ny;
+    hop == npath - NPRE - 1 && state == 1 ? once = gmem[39] == 1;
+    hop < npath - NPRE - 1 ? (where(hop + 1); frame(); take_next(); nx = px; ny = py;)
+    : hop < npath - NPRE || state == 3 || once ? memset(NEXT, 0, 2 * HP)
+    : (hop == npath - NPRE && want && due() ? turn_over(); prepare(hop - (npath - NPRE)););
+    // the piece that prepares hop 0 fills NEXT while HOLD, the last hop of this pass, is silent
+    limit(); push_hop();
+    gmem[26] = hop; hop += 1;
+    hop >= npath ? (close_record(1); state == 3 ? running = 0 : once ? (over = 1; want = 0;) : hop = 0;);
+  );
+  t_f = time_precise() - t_f;
+  t_f > gmem[34] ? gmem[34] = t_f;
+  gmem[42] < gmem[41] ? (gmem[gmem[40] + gmem[42]] = t_f; gmem[42] += 1;);
+);
+
+function rest() (
+  state = 0; pre = -1; want = 1; amp = 1; fw = 0; fr = 0; rpos = 0; gmem[25] = 0;
+  running = 0; flow = 0; stop_i = -1; start_i = -1; over = 0;
+);
+
+function begin() (
+  rest();
+  memset(FIFO, 0, 2 * FSIZE); fw = direct ? 0 : TAPS; rpos = direct ? 0 : TAPS / 2;
+  npath = gmem[18]; hop = 0; held = 0; touching = 0; free_seen = gmem[20]; glide = 0; EDGE[8] = 1; memset(NEED, 1, 16); memset(NEXT, 0, 2 * HP);
+  gmem[34] = 0; gmem[35] = 0; gmem[36] = 0; gmem[37] = 0; gmem[42] = 0; gmem[26] = 0;
+  fresh = 1; snap = 1;
+);
+
+// ---- by REAPER's cursor ----
+function need_at(k) ( direct ? fr + k : floor(rpos + k * ratio) + TAPS / 2 + 2; );      // the FIFO has to reach there for k samples more
+
+// what was made but not heard is not part of the record: the pass is over k samples into this block
+function trim_record(k) ( rech = min(rech, max(ceil(((direct ? fr : rpos) + k * ratio - base) / HP), 0)); );
+function end_pass(k) local(j, n) (
+  running ? (
+    n = need_at(k);
+    while (fw < n && running) ( make_hop(); );
+  );
+  running ? (
+    held && want && gmem[20] == free_seen ? (j = gmem[17] + 2 * hop; loop(npath - hop, gmem[j] = aimx; gmem[j + 1] = aimy; j += 2;););      // it holds to the end
+    trim_record(k); close_record(rech * HP >= DSC[1]);
+    running = 0;
+  );
+);
+
+// The pass in the second bank starts at sample k of this block; the first sample heard is `skip` of the 48 kHz samples into it.
+function start_pass(k, skip) local(j, n) (
+  swap_bank(); bk_next ? turn_over(); bk_commit = -1;
+  EDGE[8] = 1; memset(NEED, 1, 16); memset(HOLD, 0, 2 * HP); limit();      // the limiter sees the first hop coming
+  hop = bk_h; running = 1; keeps = hop == 0 && skip < 8;
+  touching = gmem[19] == 1; held = touching; aimx = px; aimy = py; glide = 0; free_seen = gmem[20];
+  held ? (j = gmem[17] + 2 * hop; gmem[j] = px; gmem[j + 1] = py;);
+  direct ? 0 : (j = fw & (FSIZE - 1); loop(TAPS, FIFO[2 * j] = 0; FIFO[2 * j + 1] = 0; j = (j + 1) & (FSIZE - 1););  fw += TAPS;);
+  base = fw; start_i = k;
+  fr_new = direct ? base + floor(skip + 0.5) : base + skip; rpos_new = fr_new;
+  n = direct ? fr_new + samplesblock - k : floor(rpos_new + (samplesblock - k) * ratio) + TAPS / 2 + 2;
+  while (fw < n && running) ( make_hop(); );
+  gmem[38] = run_seen;
+);
+
+// one block in state 3
+function follow() local(c, x, q, k, n) (
+  c = max(cut, 0);
+  cut >= 0 || !go ? (flow ? stop_i = c; end_pass(c););
+  go && want && !running ? (
+    x = (p_end - at) * 48000;                     // the cursor's place in the lead at the block's end, then where this part begins
+    q = x - (samplesblock - c) * ratio;
+    q < 2 && x > 0 ? (                                   // it meets the lead's first sample: whatever is missing is made now
+      bk_h != 0 || bk_commit != commit_seen || (bk_s > 0 && bk_next != due()) ? (bk_h = 0; bk_s = 0;);
+      loop(NPRE - bk_s, make_bank(););
+    );
+    bk_s == NPRE && bk_commit == commit_seen ? (
+      q = bk_h * HP - q; k = floor(q / ratio + 0.5);
+      q > -1024 && k < samplesblock - c ? (k = max(k, 0); start_pass(c + k, k * ratio - q););
+    );
+  );
+  running && start_i < 0 ? (n = need_at(samplesblock); while (fw < n && running) ( make_hop(); ););
+);
+
+// the second bank for the next start, as far as that can be known
+function keep_ready() local(x, xa, la, lb, h, soon, k, n) (
+  h = 0; soon = 1000000; n = samplesblock * ratio;
+  la = gmem[164]; lb = gmem[165]; xa = (la - at) * 48000;
+  x = ((go ? p_end : gmem[166]) - at) * 48000;
+  !go ? (x > 0 && x < DSC[1] ? h = floor(x / HP);)
+  : state == 3 && !running && x > 1024 && x < DSC[1] ? (      // inside it without a pass: as soon as the bank can be there
+    k = ceil(NPRE / ceil(samplesblock / 128));
+    h = bk_h * HP - x;
+    h = bk_h > 0 && h > -1024 && h < k * n + 2 * HP ? bk_h : ceil((x + (k - 1) * n) / HP);
+  ) : x <= 0 ? (lb > la && p_end < lb && at >= lb ? 0 : soon = -x / HP;)
+  : lb > la && p_end < lb && xa < DSC[1] ? (
+    xa > 0 ? h = floor(xa / HP);                              // a loop that starts inside it
+    soon = ((lb - p_end) * 48000 + max(-xa, 0)) / HP;
+  );
+  h < npath - NPRE - 1 ? want_bank(h, soon);
+  bk_s < NPRE ? (
+    bk_due = running || state == 1 ? min(bk_due + n / HP, 8) : ceil(samplesblock / 128);
+    k = min(floor(bk_due), NPRE - bk_s); bk_due -= floor(bk_due);
+    loop(k, make_bank(););
+  ) : bk_due = 0;
+);
+
+// sound k comes in while the others play
+function join_sound(k) local(q) (
+  clear_sound(k); q = 0;
+  loop(4, stream(k, t0 + NN - HP - (4 - q) * HP); q += 1;);
+);
+
+function commit(soft) local(k, i, was) (
+  was = nrim; nrim = min(gmem[9], 5);
+  k = 0;
+  loop(nrim + 1,
+    i = DSC[16 * k] != gmem[64 + 16 * k];
+    memcpy_from(DSC + 16 * k, 64 + 16 * k);
+    soft && (state == 1 || state == 3) && k > 0 && (i || k > was) ? join_sound(k);
+    k += 1;
+  );
+  flags = gmem[10]; next_seen = 0;
+);
+
+commit_seen = 0; run_seen = 0; free_seen = 0; nrim = 0; blocks = 0; beat_last = -1; beat_age = 0; rec = -1; rech = 0; seq = 1;
+fresh = 0; hop = 0; npath = 0; solo = 0; solo_at = 0; nx = 0; ny = 0; hx = 0; hy = 0; direct = 1; ratio = 1; rate_seen = 0;
+flags = 0; finish = 1; lost = 0; goL = 1; goR = 1; gL = 1; gR = 1; gk = 1; snap = 0; keeps = 0; behind = 0; base = 0;
+once = 0; over = 0; tag_seen = 0; rec_tag = 0; next_seen = 0; nnrim = 0; nflags = 0; ntag = 0; bk_next = 0;
+bk_h = 0; bk_s = 0; bk_commit = -1; bk_due = 0; go = 0; was_go = 0; cut = -1; p_end = 0; p_last = 0; at = 0; rk = 0; rL = 0; rR = 0; lL = 0; lR = 0;
+rest();
+gmem[0] = 4;
+
+@block
+t_in = time_precise();
+blocks += 1;
+gmem[0] = 4; gmem[1] = srate; gmem[2] = blocks; gmem[38] = 0;
+srate != rate_seen ? (
+  rate_seen = srate; direct = srate == 48000; ratio = 48000 / srate;
+  direct ? 0 : make_sinc(min(1, srate / 48000) * 0.95);
+  state != 0 ? (close_record(0); rest(););
+);
+gmem[3] != beat_last ? (beat_last = gmem[3]; beat_age = 0;) : beat_age += samplesblock;
+lost = beat_age > 2 * srate;
+shape = gmem[11]; smooth = max(gmem[12], 1); bite = gmem[13]; finish = gmem[21];
+turn = gmem[6] != run_seen;
+commit_now = gmem[4]; swap = commit_now != commit_seen;      // read once: what is acknowledged is what was read
+swap && gmem[27] == 2 && commit_seen > 0 ? (next_seen != commit_now ? read_next(); swap = 0;);      // waits for the next pass, also over a new run
+swap && gmem[27] == 1 && !turn ? (       // taken in while it plays, but not in the hops that start a pass, nor while one sound is heard alone
+  state == 3 ? (commit(running && hop < npath - NPRE - 1); commit_seen = commit_now; gmem[5] = commit_seen;)
+  : state == 0 || (state == 1 && pre < 0 && hop < npath - NPRE - 1) ? (commit(1); commit_seen = commit_now; gmem[5] = commit_seen;);
+  swap = 0;
+);
+(turn || swap || lost) && state != 0 ? (state == 3 && running ? trim_record(0); close_record(0); flow ? want = 0 : rest(););
+state != 0 && want == 0 && (amp <= 0 || !flow) ? rest();
+state == 0 ? (
+  swap ? (commit(0); commit_seen = commit_now; gmem[5] = commit_seen;);
+  turn ? (
+    run_seen = gmem[6]; tag_seen = gmem[44]; mode = gmem[8]; once = mode == 1 && gmem[39] == 1;
+    mode > 0 && !lost ? (begin(); state = mode; gmem[25] = mode; mode == 2 ? (solo = gmem[24]; solo_at = 0;) : npath > NPRE + 1 ? (mode == 1 ? pre = 0;) : rest(););
+    gmem[7] = run_seen;
+  );
+);
+// where the cursor jumps in this block, if it does: at a loop's end, or from the block's first sample on
+go = play_state == 1 && gmem[160] == 1; p_end = play_position; cut = -1; stop_i = -1; start_i = -1;
+// REAPER stops by itself at the project's end: it says so up to two blocks early and lets the item sound to its end. So does the pass.
+!go && was_go && running && state == 3 && play_state == 0 && gmem[160] == 1 ? (
+  left = min(gmem[163], at + DSC[1] / 48000) - p_last;
+  left > 0 && left <= max(0.1, 2 * samplesblock / srate) ? (go = 1; p_end = p_last + samplesblock / srate;);
+);
+go && (!was_go || abs(gmem[161] - at) > 0.00001) ? cut = 0;      // he started REAPER, or moved the item
+at = gmem[161];
+go && cut < 0 && abs((p_end - p_last) * srate - samplesblock) > 2 ? (
+  cut = floor(samplesblock - (p_end - gmem[164]) * srate + 0.5);
+  gmem[165] > gmem[164] && cut > 0 && abs((gmem[165] - p_last) * srate - cut) < 4 ? (
+    cut >= samplesblock ? (cut = -1; p_end = p_last + samplesblock / srate;);      // the loop ends with this block
+  ) : cut = 0;
+);
+state == 1 && go && want ? (close_record(0); pre = -1; state = 3; gmem[25] = 3; running = 0; cut = 0;);      // he started REAPER: its clock from now on
+state == 1 && pre >= 0 ? (
+  loop(max(1, ceil(samplesblock / 128)), pre < NPRE ? (prepare(pre); pre += 1;););
+  pre >= NPRE ? (pre = -1; memset(HOLD, 0, 2 * HP); limit(););      // the limiter sees hop 0 coming, as inside a loop
+);
+state == 3 ? follow() : (
+  flow = state != 0 && pre < 0;
+  flow ? (
+    i_need = need_at(samplesblock);
+    while (fw < i_need) ( make_hop(); );
+    fresh ? (fresh = 0; gmem[38] = run_seen;);
+  );
+);
+(state == 3 || state == 1) && pre < 0 && want && gmem[160] == 1 ? keep_ready();
+flow && start_i < 0 && fr > 1048576 && rpos >= (direct ? 0 : 1048576) ? (fr -= 1048576; fw -= 1048576; base -= 1048576; direct ? 0 : rpos -= 1048576;);
+gmem[169] = state == 3 && running ? 1 + keeps : 0;
+goL = state == 3 ? gmem[167] : state == 2 ? gmem[23] : gmem[22]; goR = state == 3 ? gmem[168] : goL;
+gk = 1 - exp(-1 / (0.002 * srate));      // a gain that changes gets there in a few ms
+snap ? (gL = goL; gR = goR; snap = 0;);
+abs(gL) < 0.0000001 ? gL = 0; abs(gR) < 0.0000001 ? gR = 0;      // what dies away ends: numbers near nothing are slow
+// heard from sample wa to wb: before the jump, and after it
+wa2 = samplesblock - (p_end - gmem[162]) * srate - 1.5; wb2 = samplesblock - (p_end - gmem[163]) * srate;
+cut > 0 ? (wa = (gmem[162] - p_last) * srate - 1.5; wb = (gmem[163] - p_last) * srate;) : (wa = wa2; wb = wb2;);
+p_last = p_end; was_go = go;
+by_cursor = state == 3; si = 0;
+left = flow || start_i >= 0 ? samplesblock : -1;
+
+@sample
+oL = 0; oR = 0; on = 1;
+by_cursor ? (
+  si == cut ? (wa = wa2; wb = wb2;);
+  on = si >= wa && si < wb;
+  si == stop_i ? (rL = lL; rR = lR; rk = 1; flow = 0;);      // what is cut off dies away in 5 ms instead of clicking
+  si == start_i ? (flow = 1; fr = fr_new; rpos = rpos_new; gL = keeps * on * goL; gR = keeps * on * goR;);      // in the middle it comes in softly
+  flow && (direct ? fr >= fw : rpos + TAPS / 2 + 1 >= fw) ? flow = 0;      // a pass that went to its end
+  si += 1;
+);
+flow ? (
+  direct ? (
+    j = FIFO + 2 * (fr & (FSIZE - 1)); fr += 1; oL = j[0]; oR = j[1];
+  ) : (
+    i = floor(rpos); f = (rpos - i) * PHASES; p = floor(f); f -= p;
+    c = SINC + p * TAPS; i += FSIZE - TAPS / 2 + 1;
+    loop(TAPS, g = c[0] + (c[TAPS] - c[0]) * f; j = FIFO + 2 * (i & (FSIZE - 1)); oL += g * j[0]; oR += g * j[1]; c += 1; i += 1;);
+    rpos += ratio; fr = rpos;
+  );
+  want == 0 ? (amp -= 200 / srate; amp < 0 ? amp = 0;);
+  gL += (on * goL - gL) * gk; gR += (on * goR - gR) * gk;
+  oL *= gL * amp; oR *= gR * amp;
+);
+rk > 0 ? (oL += rL * rk; oR += rR * rk; rk -= 200 / srate;);
+lL = oL; lR = oR;
+spl0 += oL; spl1 += oR;
+left > 0 ? (
+  left -= 1;
+  left == 0 ? (
+    t_f = time_precise() - t_in; gmem[36] += t_f; gmem[37] += samplesblock;
+    t_f > gmem[35] ? gmem[35] = t_f;
+  );
+);
