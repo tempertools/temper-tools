@@ -77,13 +77,15 @@ loop(TBL_LEN,
 slew_k   = 1 - exp(-1 / (0.015 * srate));    // rate slew, log2 domain
 fade_inc = 1 / (0.005 * srate);              // 5 ms linear gain ramps
 XF_SEC   = 0.015;                            // seek / loop crossfade length
-xf_inc   = 1 / (XF_SEC * srate);
+xf_step  = 1 / (XF_SEC * srate);             // shortened for a very short loop
 
 headA = 0; headB = 0; xfade = -1;
 gain = 0; gain_target = 0; dgain = 1;
 playing = 0; stopping = 0; ended = 0; ended_pending = 0;
 lrate = 0; rate_target = 1;
-play_ack = 0; seek_ack = 0; beat_last = -1; beat_age = 0;
+// @init runs again on a device-rate change: what was acknowledged has been
+// done; a play or seek sent since the last block has not, the next takes it.
+play_ack = gmem[39]; seek_ack = gmem[40]; beat_last = -1; beat_age = 0;
 underruns = 0; miss_prev = 0; blocks = 0; out_peak = 0;
 miss_frame = -1; miss_tail = 0; miss_head = 0; cpu_max = 0; span_cap = 0; step = 1;
 miss_w2t = 0; miss_w2h = 0; miss_isB = -1; miss_xf = -2; reading_b = 0;
@@ -91,9 +93,11 @@ src_sr = srate; src_len = 0; win_tail = 0; win_head = 0; win2_tail = 0; win2_hea
 loop_tail = 0; loop_head = 0;
 loop_on = 0; loop_start = 0; loop_end = 0; volume = 1;
 
-function start_xfade(pos) (
+// len: crossfade length in output samples.
+function start_xfade(pos, len) (
   headB = pos;
   xfade = 0;
+  xf_step = 1 / max(1, len);
 );
 
 // Interpolated read of channel ch at fractional frame h. Kernel span widens
@@ -179,7 +183,7 @@ ps != play_ack ? (
   play_ack = ps;
   gmem[39] = ps;
   newpos = gmem[3] * src_sr;
-  playing ? start_xfade(newpos) : (headA = newpos; xfade = -1; gain = 0;);
+  playing ? start_xfade(newpos, XF_SEC * srate) : (headA = newpos; xfade = -1; gain = 0;);
   playing = 1; stopping = 0; ended = 0; ended_pending = 0;
   gain_target = 1;
 );
@@ -189,7 +193,7 @@ ss != seek_ack ? (
   seek_ack = ss;
   gmem[40] = ss;
   newpos = gmem[3] * src_sr;
-  playing ? start_xfade(newpos) : (headA = newpos;);
+  playing ? start_xfade(newpos, XF_SEC * srate) : (headA = newpos;);
 );
 
 gmem[35] = headA / src_sr;
@@ -237,7 +241,7 @@ playing ? (
     b = sin(th);
     outL = outL * a + bL * b;
     outR = outR * a + bR * b;
-    xfade += xf_inc;
+    xfade += xf_step;
     headB += step;
     // Hand over so the next sample reads B's position + one step (the
     // common `headA += step` below runs for the new A too).
@@ -266,12 +270,20 @@ playing ? (
   lend = loop_end > 0 ? loop_end * src_sr : src_len * src_sr;
   loop_on >= 0.5 ? (
     lstart_f = loop_start * src_sr;
+    llen = lend - lstart_f;
+    // The fade takes under half the loop: a longer one lets the incoming
+    // head pass the end before the hand-over, and the loop walks away.
+    fade_n = min(XF_SEC * srate, 0.45 * llen / step);
     xf_at = lend;
     lend >= src_len * src_sr - 1 ? (
-      xf_at = lend - step * XF_SEC * srate;
+      xf_at = lend - step * fade_n;
       xf_at < lstart_f ? xf_at = lend;
     );
-    headA >= xf_at && xfade < 0 ? start_xfade(lstart_f + (headA - xf_at));
+    headA >= xf_at && xfade < 0 && llen > 0 ? (
+      over = headA - xf_at;
+      over -= floor(over / llen) * llen;
+      start_xfade(lstart_f + over, fade_n);
+    );
   ) : (
     headA >= src_len * src_sr && stopping == 0 ? (gain_target = 0; stopping = 1; ended_pending = 1;);
   );
