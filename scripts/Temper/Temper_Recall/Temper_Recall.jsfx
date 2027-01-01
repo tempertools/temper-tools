@@ -1,5 +1,5 @@
 noindex: true
-version: 0.6.0
+version: 0.7.0
 author: Temper Tools
 desc: Temper Recall Capture Engine
 
@@ -44,21 +44,176 @@ ext_noinit = 1;
 // time with max-pool, so window resize never reshuffles stored peaks.
 DISP_RES = 2048;
 MAX_NCH = 16;
-// Spectral view: BINS log-spaced magnitude slots per disp_px column. FFT_SIZE
-// is the window length fed to fft_real; 4096 @ 48k ≈ 85.3ms per analysis frame.
-// Bumped from 1024 -> 4096 (v0.5.13) for ~4x finer pitch resolution -- the
-// previous 46.875 Hz fft_bin_width clamped the bottom 12 log-bins to a single
-// source bin, smearing 20-47 Hz into a uniform color block. At 4096, fft_bin_width
-// drops to ~11.7 Hz so 20 Hz gets its own source bin and bass detail reads.
-// BINS bumped 96 -> 192 (v0.5.13) so cell_h halves on the Lua side, removing
-// the staircase artefact between adjacent bins.
+// Spectral view: BINS rows from SPEC_LO to SPEC_HI hertz, evenly spaced by
+// ear, to one column a slot of the ring.
 BINS = 192;
-FFT_SIZE = 4096;
+SPEC_LO = 20;
+SPEC_HI = 20000;
 // Monotonic per-frame counter, never wraps. Feeds effective_nch staleness
 // detection: modular `counter` wraps at buf_len, so once a channel had
 // activity, age comparisons stayed bounded forever and effective_nch
 // latched high. total_frames increments regardless of ring-wrap.
 total_frames = 0;
+
+// The spectrum (protocol 30). A column stands for one slot of the ring: its
+// window lies over the slot's middle, and it is read from the ring itself, so
+// every channel is there. Two channels go through one transform (one as the
+// real part, one as the imaginary one: |Z[k]|^2 + |Z[n-k]|^2 is twice the sum
+// of their power), and the loudest pair counts at each frequency: channels
+// are never added up, which would let them cancel each other.
+//
+// The work is spread over small steps, one a sample at the most and evenly
+// over the time one analysis has (sp_gap): a slice of the window, the
+// transform, its sorting, a slice of its lines, and at the end the columns.
+// So no block carries a whole analysis, and at 96 kHz with 64 samples a
+// block (0.7 ms) the longest step is the transform alone, 0.1 ms.
+// sp_* are globals because EEL2 has no structures; every name is
+// the spectrum's own. Memory: sp_buf, see the reinit branch.
+
+// Position of i in a ring of len: with floor, since EEL2's % works on whole
+// numbers below 2^31, and a window that is always open passes them.
+function sp_wrap(i, len) ( i - floor(i / len) * len; );
+
+// The first sample after which column c (counted since the reinit) has its
+// whole window behind it.
+function sp_ready(c) ( floor((c + 0.5) * sp_slot_len) + sp_n / 2; );
+
+SP_SLICE = 1024;                       // sp_n is a multiple of it
+function sp_reset() local(k, b, e0, e1, m) (
+  sp_n = srate > 70000 ? 8192 : 4096;  // 85 ms at 48 and 96 kHz, 43 ms at 192
+  // fft() does nothing when its buffer crosses a multiple of 65536.
+  sp_buf = ceil((2 * buf_len + 2048) / 65536) * 65536;
+  sp_hann = sp_buf + 32768;
+  sp_pow  = sp_hann + 16384;
+  sp_from_line = sp_pow + 8448;        // per row: a line of the transform,
+  sp_to_line   = sp_from_line + BINS;  // the last one (loudest counts), or 0:
+  sp_part      = sp_to_line + BINS;    // this far on to the next line
+  sp_prev      = sp_part + BINS;       // the column before
+  k = 0;
+  loop(sp_n, sp_hann[k] = 0.5 - 0.5 * cos(2 * $pi * k / sp_n); k += 1; );
+  b = 0;
+  loop(BINS,
+    e0 = SPEC_LO * exp(log(SPEC_HI / SPEC_LO) * b / BINS) * sp_n / srate;
+    e1 = SPEC_LO * exp(log(SPEC_HI / SPEC_LO) * (b + 1) / BINS) * sp_n / srate;
+    ceil(e0) < floor(e1) ? (
+      sp_from_line[b] = ceil(e0);
+      sp_to_line[b] = floor(e1);
+    ) : (
+      m = sqrt(e0 * e1);
+      sp_from_line[b] = floor(m);
+      sp_to_line[b] = 0;
+      sp_part[b] = m - floor(m);
+    );
+    sp_prev[b] = 0;
+    b += 1;
+  );
+  sp_lines = min(ceil(SPEC_HI * sp_n / srate) + 1, sp_n / 2 - 1);
+  sp_scale = 8 / (sp_n * sp_n);        // a full-scale sine is 0 dB
+  sp_pairs = ceil(nch / 2);
+  sp_slot_len = buf_len / nch / DISP_RES;
+  // An eighth of a window between two analyses is plenty; with more than two
+  // pairs of channels less, so that 16 channels cost what 4 do.
+  sp_every = max(1, ceil(sp_n / 8 * max(1, sp_pairs / 2) / sp_slot_len));
+  sp_steps = ceil(sp_n / SP_SLICE) + 2 + ceil(sp_lines / SP_SLICE); // for one pair
+  sp_gap = floor(sp_every * sp_slot_len / (sp_pairs * sp_steps + 1));
+  sp_frames = 0;                       // frames written since the reinit
+  sp_loud = -1;                        // the last one with sound in it
+  sp_stage = 0;                        // the pair that is in work
+  sp_phase = sp_at = 0;                // and how far it is
+  sp_col = sp_every - 1;
+  sp_next = sp_ready(sp_col);
+  gmem[spec_done_slot] = 0;
+);
+
+// The next slice of channels c and c + 1 from the ring, under the window.
+function sp_load(c) local(k, x, z, w, two) (
+  two = c + 1 < nch;
+  x = sp_x; k = sp_at; z = sp_buf + 2 * k;
+  loop(SP_SLICE,
+    x < ring_valid ? (
+      w = sp_hann[k];
+      z[0] = buf_pos[x + c] * w;
+      z[1] = two ? buf_pos[x + c + 1] * w : 0;
+    ) : (
+      z[0] = z[1] = 0;
+    );
+    x += nch;
+    x >= buf_len ? x = 0;
+    z += 2; k += 1;
+  );
+  sp_x = x; sp_at = k;
+);
+
+// The next slice of the lines: the loudest pair counts.
+function sp_take() local(k, z, y, w) (
+  k = sp_at + 1; z = sp_buf + 2 * k; y = sp_buf + 2 * (sp_n - k);
+  loop(min(SP_SLICE, sp_lines - sp_at),
+    w = z[0] * z[0] + z[1] * z[1] + y[0] * y[0] + y[1] * y[1];
+    w > sp_pow[k] ? sp_pow[k] = w;
+    z += 2; y -= 2; k += 1;
+  );
+  sp_at = k - 1;
+);
+
+// 0 at -100 dB, 1 at 0 dB
+function sp_level(p) ( max(0, min(1, 1 + 0.1 * log10(p * sp_scale + 0.0000000001))); );
+
+function sp_write() local(b, k, m, v, j, col) (
+  b = 0;
+  loop(BINS,
+    sp_quiet ? (
+      v = 0;
+    ) : sp_to_line[b] > 0 ? (
+      k = sp_from_line[b]; m = 0;
+      loop(sp_to_line[b] - k + 1, m = max(m, sp_pow[k]); k += 1; );
+      v = sp_level(m);
+    ) : (
+      k = sp_from_line[b];
+      v = sp_level(sp_pow[k]);
+      v += (sp_level(sp_pow[k + 1]) - v) * sp_part[b];
+    );
+    j = 1;
+    loop(sp_every,                     // the columns between two analyses
+      col = sp_wrap(sp_col - sp_every + j, DISP_RES);
+      gmem[spec_buf_base + col * BINS + b] = sp_prev[b] + (v - sp_prev[b]) * j / sp_every;
+      j += 1;
+    );
+    sp_prev[b] = v;
+    b += 1;
+  );
+  gmem[spec_done_slot] = sp_col + 1;
+);
+
+function sp_step() local(first) (
+  sp_stage + sp_phase + sp_at == 0 ? (
+    first = sp_ready(sp_col) - sp_n;
+    sp_first = sp_wrap(first, buf_len / nch) * nch;
+    sp_quiet = sp_loud < max(first, 0); // nothing in the window: no transform
+    memset(sp_pow, 0, 8448);
+  );
+  sp_quiet || sp_stage == sp_pairs ? (
+    sp_write();
+    sp_col += sp_every;
+    sp_stage = 0;
+    sp_next = sp_ready(sp_col);
+  ) : (
+    sp_phase == 0 ? (
+      sp_at == 0 ? sp_x = sp_first;
+      sp_load(2 * sp_stage);
+      sp_at >= sp_n ? sp_phase = 1;
+    ) : sp_phase == 1 ? (
+      fft(sp_buf, sp_n);
+      sp_phase = 2;
+    ) : sp_phase == 2 ? (
+      fft_permute(sp_buf, sp_n);       // fft() leaves its lines out of order
+      sp_phase = 3; sp_at = 0;
+    ) : (
+      sp_take();
+      sp_at >= sp_lines ? ( sp_stage += 1; sp_phase = sp_at = 0; );
+    );
+    sp_next += sp_gap;
+  );
+);
 
 // Track beacon hand-off (Recall 0.9.0). A beacon (Temper_Recall_Beacon.jsfx,
 // on a track) that owns the hand-off copies its track into a FIFO in this gmem
@@ -195,7 +350,7 @@ function beacon_follow() local(blk, keep) (
     b_prime = ceil(0.2 * srate / blk) * blk;
     b_prime > floor(0.5 * b_cap) ? b_prime = floor(0.5 * b_cap);
     // One frame of scratch for the display (@sample), in the free gap after
-    // last_active_base's 16 slots and before fft_base, inside the clamp.
+    // last_active_base's 16 slots and before sp_buf, inside the clamp.
     bfr = 2 * buf_len + 1536;
     (!b_was_live || owner != b_last_owner || nch != b_last_nch || b_restart) ? (
       // A start: the beacon was not live last block (a transport pause
@@ -276,13 +431,6 @@ new_nch = selected ? gmem[H_NCH] : gmem[12];
 new_nch < 1 ? new_nch = 2;
 new_nch > MAX_NCH ? new_nch = MAX_NCH;
 
-// Spectral gain (user-tunable dB offset, live). Read each @block so
-// slider drags in Lua land immediately. spec_gain_slot is established
-// during the srate/buf_dur/nch reset branch; guard against a pristine
-// out-of-range value before that reset has fired.
-spec_gain_db = spec_gain_slot > 0 ? gmem[spec_gain_slot] : 0;
-abs(spec_gain_db) > 60 ? spec_gain_db = 0;
-
 (last_srate != srate) || (last_buf_dur != requested_buf_dur) || (last_nch != new_nch) ? (
   buf_pos = 0;
   buf_dur = requested_buf_dur;
@@ -295,7 +443,7 @@ abs(spec_gain_db) > 60 ? spec_gain_db = 0;
   // Clamp buf_len frame-aligned so every region stays inside granted
   // memory; the ring then covers fewer seconds than requested -- a
   // visible-but-safe degradation instead of silent corruption.
-  max_buf_len = floor((__memtop() - 16384) / 2);
+  max_buf_len = floor((__memtop() - 135168) / 2);
   max_buf_len = floor(max_buf_len / nch) * nch;
   buf_len > max_buf_len ? ( buf_len = max_buf_len; );
   counter = 0;
@@ -348,84 +496,19 @@ abs(spec_gain_db) > 60 ? spec_gain_db = 0;
   // needs to be responsive; the ring can be 60s.
   max_active_age = floor(2 * srate);
 
-  // Spectral working memory. Parked past the last_active_base block so it
-  // can never stomp the activity tracker. Layout:
-  //   fft_base            : FFT_SIZE slots, time-domain window, transformed
-  //                         in place by fft_real.
-  //   hann_base           : FFT_SIZE slots, precomputed Hann coefficients.
-  //   log_bin_lo_base     : BINS slots, inclusive source-bin lower bound.
-  //   log_bin_hi_base     : BINS slots, inclusive source-bin upper bound.
-  fft_base        = 2 * buf_len + 2048;
-  hann_base       = fft_base + FFT_SIZE;
-  log_bin_lo_base = hann_base + FFT_SIZE;
-  log_bin_hi_base = log_bin_lo_base + BINS;
-
-  // Hann window. Precomputed once per reset; the multiply-in-place step in
-  // @sample stays a single op per FFT tap.
-  hw_i = 0;
-  loop(FFT_SIZE,
-    hann_base[hw_i] = 0.5 - 0.5 * cos(2.0 * $pi * hw_i / (FFT_SIZE - 1));
-    hw_i += 1;
-  );
-
-  // Log-spaced output bin → source bin ranges. 20 Hz to 16 kHz, BINS steps.
-  // max-pool across [lo..hi] per output bin preserves narrow-band content
-  // at low frequencies while giving high-band bins the width they need.
-  // Upper bound is capped well below Nyquist (was srate*0.5) so the visible
-  // strip is dominated by the musical band -- pinning the top at 16 kHz
-  // gives bass ~38% of the strip instead of ~25% when the air band above
-  // 8 kHz wasted real estate on near-empty content. (LD-2026-05-030.)
-  log_f_lo = log(20);
-  log_f_hi = log(16000);
-  log_step = (log_f_hi - log_f_lo) / BINS;
-  fft_bin_width = srate / FFT_SIZE;
-  log_bin_i = 0;
-  loop(BINS,
-    freq_lo = exp(log_f_lo + log_step * log_bin_i);
-    freq_hi = exp(log_f_lo + log_step * (log_bin_i + 1));
-    src_lo = floor(freq_lo / fft_bin_width);
-    src_hi = ceil(freq_hi / fft_bin_width);
-    src_lo < 1 ? src_lo = 1;
-    src_hi > FFT_SIZE * 0.5 - 1 ? src_hi = FFT_SIZE * 0.5 - 1;
-    src_hi < src_lo ? src_hi = src_lo;
-    log_bin_lo_base[log_bin_i] = src_lo;
-    log_bin_hi_base[log_bin_i] = src_hi;
-    log_bin_i += 1;
-  );
-
-  // Topmost log_bin acts as a Nyquist catch-all (LD-2026-05-031): without
-  // this, signal energy in source bins above the labeled cap disappears
-  // entirely (e.g. a 16.5 kHz tone with cap=16000 fell in src bin 1408 but
-  // the highest log_bin only reached src bin 1361, so the tone was simply
-  // not rendered). Extending log_bin (BINS-1)'s src_hi to Nyquist-1 makes
-  // any content from the cap up to Nyquist max-pool into the top of the
-  // strip, giving a sensible "anything above the cap is at the top edge"
-  // semantic without disturbing the log-spaced pixel distribution below.
-  log_bin_hi_base[BINS - 1] = FFT_SIZE * 0.5 - 1;
-
-  fft_write_pos = 0;
-
   // Export staging base: sits past the spectral ring so Lua can read
   // interleaved float samples directly from gmem after an export trigger.
   // Size cap (EXPORT_BUF_SIZE floats) is enforced in sample_buf() to keep
   // the gmem footprint under REAPER's ~8M-float per-name shared budget.
-  // Spectral gain control slot: user-tunable dB offset, lives in the
-  // 1024-slot guard band between spec ring and export staging so it can
-  // never collide with a display/spectral/export index. Lua mirrors
-  // this as GM.SPEC_GAIN_DB (same arithmetic, same slot).
-  spec_gain_slot = spec_buf_base + DISP_RES * BINS;
+  // spec_done_slot: how many columns of the spectrum are finished since the
+  // reinit, in the 1024-slot guard band between spec ring and export staging.
+  // Lua mirrors it as GM.SPEC_DONE (same arithmetic, same slot). The slot
+  // before it was the gain of protocol 29 and stays unused.
+  spec_done_slot = spec_buf_base + DISP_RES * BINS + 1;
   export_buf_base = spec_buf_base + DISP_RES * BINS + 1024;
 
-  // FFT time window spans `span_slots` disp_px slots (one fft covers
-  // FFT_SIZE / srate seconds; each disp_px = buf_dur / DISP_RES seconds).
-  // At buf_dur=60s with FFT_SIZE=1024, span_slots=1. At buf_dur=30s,
-  // span_slots=2. At buf_dur=10s, span_slots=5. Writing the same FFT
-  // result to all span_slots prevents the "every other column is black"
-  // banding at short buffers (2026-04-20).
-  samples_per_slot = buf_len / (nch * DISP_RES);
-  span_slots = samples_per_slot > 0 ? ceil(FFT_SIZE / samples_per_slot) : 1;
-  span_slots < 1 ? span_slots = 1;
-  span_slots > DISP_RES ? span_slots = DISP_RES;
+  sp_reset();
+
   EXPORT_BUF_SIZE = 7340032;  // 7M floats = ~28MB; ~9.5s @ 16ch/48k
   // EEL2 silently exits any single loop/while execution at ~2^20
   // iterations. A one-shot while() over a long export therefore
@@ -462,17 +545,17 @@ abs(spec_gain_db) > 60 ? spec_gain_db = 0;
   // on startup and removes+reinstalls the JSFX on mismatch, so the user
   // never has to hand-Reload-JS after a version bump. Bump when the
   // Lua<->JSFX gmem contract changes.
-  gmem[10] = 29;
+  gmem[10] = 30;
 
-  // Reinit generation (v27): monotonic per-instance counter bumped on
-  // every pass through this branch. A full FX reload restarts it, which
-  // still reads as a delta on the Lua side. Lua treats ANY change as
+  // Reinit generation (v27): bumped on every pass through this branch. It
+  // goes on from what stands in the shared memory: an instance that counted
+  // from 0 by itself wrote 1 after a delete or a reload, the same as the one
+  // before it (LD-2026-12-707). Lua treats ANY change as
   // "ring geometry/content replaced" and deterministically flushes its
   // mirrors and drops ring-anchored state (selections, queued exports).
   // This replaces the coincidental >DISP_RES/2 head-jump heuristic as
   // the primary reinit signal (V-5 2026-07-29 items 7+11 root cause).
-  reinit_gen += 1;
-  gmem[8] = reinit_gen;
+  gmem[8] += 1;
 
   last_srate = srate;
   last_buf_dur = buf_dur;
@@ -587,111 +670,33 @@ lock_writehead == 0 && pause_state != 1 ? (
   disp_buf_size = DISP_RES;
   disp_buf_size > 0 ? (
     disp_val = 0;
-    fft_in_sum = 0;
     j = 0;
     loop(nch,
       // A beacon's frame is drawn as recorded, not the master's (R-7).
       s_j = beacon_feeding ? bfr[j] : spl(j);
       v = abs(s_j);
       v > disp_val ? ( disp_val = v; );
-      fft_in_sum += s_j;
       j += 1;
     );
-    // Mono-fold normalisation: raw sum across nch channels would
-    // inflate by up to +24 dB on 16-channel ambisonic content and
-    // saturate the spectrogram across the visible band. Dividing by
-    // nch gives per-channel equivalent level (2026-04-20).
-    nch > 0 ? fft_in_sum = fft_in_sum / nch;
-
     disp_px = floor(cn * disp_buf_size);
     disp_px >= disp_buf_size ? ( disp_px = disp_buf_size - 1; );
 
     // New pixel crossed? Finalize the completed slot's peak with a single
     // gmem write (guarded: last_disp_px is -1 after reinit and must never
-    // index gmem[disp_buf_base - 1], the reserved anchor slot 20), then
-    // clear the new spec slot's BINS so a new timescale sweep doesn't
-    // leave stale bins at the leading edge.
+    // index gmem[disp_buf_base - 1], the reserved anchor slot 20).
     disp_px != last_disp_px ? (
       last_disp_px >= 0 ? ( gmem[disp_buf_base + last_disp_px] = slot_peak; );
       slot_peak = 0;
-      spec_clr_i = 0;
-      loop(BINS,
-        gmem[spec_buf_base + disp_px * BINS + spec_clr_i] = 0;
-        spec_clr_i += 1;
-      );
       last_disp_px = disp_px;
     );
 
     // Update peak (local accumulator; gmem write deferred to completion)
     disp_val > slot_peak ? ( slot_peak = disp_val; );
 
-    // Feed spectral window. Sum-across-channels matches how disp_val
-    // treats multichannel signal so both views respond together.
-    fft_base[fft_write_pos] = fft_in_sum;
-    fft_write_pos += 1;
-    fft_write_pos >= FFT_SIZE ? (
-      // Hann window in place, then forward real FFT. EEL2 fft_real output
-      // packing: buffer[0] = DC, buffer[1] = Nyquist, buffer[2k] +
-      // j*buffer[2k+1] = complex bin k for k in [1, N/2 - 1].
-      wm_i = 0;
-      loop(FFT_SIZE,
-        fft_base[wm_i] *= hann_base[wm_i];
-        wm_i += 1;
-      );
-      fft_real(fft_base, FFT_SIZE);
-
-      // Max-pool source bins into each log-spaced output bin, then run
-      // Audacity's spectrogram math (3.4+ `SpectrumCache.cpp` L25-38
-      // and `SpectrumView.cpp` L362-366): power-domain 10*log10 with
-      // a -160 dB zero-power sentinel, then a linear-in-dB normalise
-      // across a 100 dB window with a user-tunable gain offset.
-      // No gamma, no curve -- perceptual smoothness lives in the
-      // Lua-side Roseus palette, not in the magnitude math.
-      // Multiple FFTs inside one disp_px max-pool against the ring.
-      spec_base_px = disp_px;
-      bin_o = 0;
-      loop(BINS,
-        src_lo = log_bin_lo_base[bin_o];
-        src_hi = log_bin_hi_base[bin_o];
-        max_mag2 = 0;
-        s_i = src_lo;
-        while (s_i <= src_hi) (
-          re = fft_base[2 * s_i];
-          im = fft_base[2 * s_i + 1];
-          m2 = re * re + im * im;
-          m2 > max_mag2 ? max_mag2 = m2;
-          s_i += 1;
-        );
-        // Power-domain dB with explicit zero-power sentinel
-        // (Audacity `SpectrumCache.cpp` L25-38). Keeps FP denormals
-        // out of the visible window and guarantees silent input at -160 dB.
-        max_mag2 > 0 ? mag_db = 10 * log(max_mag2) / log(10) : mag_db = -160;
-        // Linear-in-dB normalise across 100 dB window with user gain
-        // (Audacity `SpectrumView.cpp` L362-366 with range=100, gain=user).
-        // gain=0 -> ceiling at 0 dBFS / floor at -100 dB.
-        // gain=+10 -> ceiling at -10 / floor at -110 (more sensitive).
-        // gain=-10 -> ceiling at +10 / floor at -90 (less blown out).
-        norm = (mag_db + 100 + spec_gain_db) / 100;
-        norm < 0 ? norm = 0;
-        norm > 1 ? norm = 1;
-        // Write to all disp_px slots this FFT's time window spans,
-        // walking backwards from the current write head. Prevents
-        // banding at short buf_dur where FFT cadence is slower than
-        // disp_px cadence (span_slots computed in the reset branch).
-        spec_k = 0;
-        while (spec_k < span_slots) (
-          spec_target_px = spec_base_px - spec_k;
-          spec_target_px < 0 ? spec_target_px += DISP_RES;
-          spec_out_base = spec_buf_base + spec_target_px * BINS;
-          cur_bin = gmem[spec_out_base + bin_o];
-          norm > cur_bin ? gmem[spec_out_base + bin_o] = norm;
-          spec_k += 1;
-        );
-        bin_o += 1;
-      );
-
-      fft_write_pos = 0;
-    );
+    // The spectrum's clock, and what it need not look at: under -120 dB.
+    sp_frames += 1;
+    disp_val > 0.000001 ? ( sp_loud = sp_frames; );
+    sp_frames >= sp_next ? sp_step();
   );
 );
 
@@ -790,8 +795,16 @@ function sample_buf(start_idx, num_frames)
   gmem[14] = 1;
 );
 
+// Recording waits only for a copy whose sounds it could overwrite meanwhile:
+// those it comes to within half a second, or a piece that has the write head in
+// it. It waited for every copy before, and what came in then was lost (one
+// block of sound, heard as a hole between two parts of a long sound).
+function hold_for(start_idx, num_frames) local(ahead) (
+  ahead = wmod(start_idx - counter, buf_len);
+  lock_writehead = ahead < 0.5 * srate * nch || ahead + num_frames * nch > buf_len;
+);
+
 gmem[0] == 1 ? (
-  lock_writehead = 1;
   export_type = gmem[1];
 
   export_type == 2 ? (
@@ -800,6 +813,7 @@ gmem[0] == 1 ? (
     num_frames > buf_dur * srate ? ( num_frames = buf_dur * srate; );
     start_pos = counter - (num_frames * nch);
     start_pos = wmod(start_pos, buf_len);
+    hold_for(start_pos, num_frames);
     sample_buf(start_pos, num_frames);
   );
 
@@ -809,6 +823,7 @@ gmem[0] == 1 ? (
     start_sample = floor(sel_s * buf_len);
     start_sample -= start_sample % nch;
     num_frames = floor(sel_w * buf_len / nch);
+    hold_for(start_sample, num_frames);
     sample_buf(start_sample, num_frames);
   );
 
