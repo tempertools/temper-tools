@@ -1,5 +1,5 @@
 noindex: true
-version: 1.0.0
+version: 1.0.1
 author: Temper Tools
 desc: Temper Recall Beacon
 // Temper Recall's track beacon. Put it on a track and switch Listen On: while
@@ -36,6 +36,7 @@ options:gmem=Temper_Recall
 
 slider1:listen=0<0,1,1{Off,On}>Listen
 slider2:beacon_id=0<0,1000000000,1>-Beacon id
+slider3:acted=-1<-1,1,1>-Listen as last acted on
 
 in_pin:in 1
 in_pin:in 2
@@ -147,6 +148,17 @@ function mark_skip() (
   gmem[H_SKIP_GEN] += 1;
 );
 
+// What Listen said when a block last acted on it. A slider, because it must
+// outlive @init: a switch the user moves while no block runs (paused, bypassed)
+// is told from one that only stayed On. -1: a project saved before this slider
+// was there. A new beacon starts at 0 (see beacon_id in @init).
+function remember() (
+  acted != listen ? (
+    acted = listen;
+    sliderchange(acted);
+  );
+);
+
 // Its own Listen changes: plain assignment plus sliderchange changes the host
 // value with no undo point and keeps the project clean (C2, R-28). prev_listen
 // follows, so the next block sees no edge.
@@ -154,6 +166,7 @@ function listen_off() (
   listen = 0;
   sliderchange(listen);
   prev_listen = 0;
+  remember();
 );
 
 // Only the token holder clears OWNER, so a beacon that yielded never clears
@@ -197,25 +210,33 @@ function claim() (
 // does not take it back from the one the user chose meanwhile, and of two
 // saved On the first to run keeps it (R-39). It also yields when Recall's
 // MASTER released this beacon while no block ran, paused or bypassed (R-44).
-// A user's switch-on always claims.
+// A user's switch-on always claims, also one made while no block ran: then
+// `acted` still says Off. At -1 (an older project) nothing tells that the user switched it: it
+// yields, like one that stayed On. Switched off in that time, it lets go of what it held;
+// its token went with @init, so the id says whose OWNER is.
 function listen_edge() local(o) (
   listen != prev_listen ? (
     listen > 0.5 ? (
       o = gmem[H_OWNER];
-      (prev_listen == -1 && ((o != 0 && o != my_id) || (o == 0 && gmem[H_RELEASED] == my_id))) ? (
+      (prev_listen == -1 && acted != 0 && ((o != 0 && o != my_id) || (o == 0 && gmem[H_RELEASED] == my_id))) ? (
         listen_off();
       ) : (
         claim();
       );
     ) : (
       prev_listen > 0.5 ? release();
+      (prev_listen == -1 && acted > 0.5 && gmem[H_OWNER] == my_id) ? gmem[H_OWNER] = 0;
     );
     prev_listen = listen;
   );
+  remember();
 );
 
 // The id survives @init re-runs, saves and reopens when set by plain
 // assignment to the named slider (C2, R-27). The nonce is new on every run.
+// No id yet means a new beacon, not one from an older project: nobody has
+// switched it on, so a switch-on before its first block is the user's.
+beacon_id < 1 ? acted = 0;
 beacon_id < 1 ? beacon_id = floor(rand(999999998)) + 1;
 my_id = beacon_id;
 my_nonce = floor(rand(999999998)) + 1;

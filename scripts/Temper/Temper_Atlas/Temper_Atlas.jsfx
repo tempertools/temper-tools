@@ -181,6 +181,7 @@ stop_req ? (gain_target = 0; stopping = 1;);
 ps = gmem[0];
 ps != play_ack ? (
   play_ack = ps;
+  beat_age = 0; // a new play comes from a living script, however long it took to open the file
   gmem[39] = ps;
   newpos = gmem[3] * src_sr;
   playing ? start_xfade(newpos, XF_SEC * srate) : (headA = newpos; xfade = -1; gain = 0;);
@@ -285,7 +286,8 @@ playing ? (
       start_xfade(lstart_f + over, fade_n);
     );
   ) : (
-    headA >= src_len * src_sr && stopping == 0 ? (gain_target = 0; stopping = 1; ended_pending = 1;);
+    // In a crossfade the head that stays is B: A may be a longer sound's.
+    (xfade >= 0 ? headB : headA) >= src_len * src_sr && stopping == 0 ? (gain_target = 0; stopping = 1; ended_pending = 1;);
   );
 
   stopping && gain <= 0 ? (

@@ -58,6 +58,8 @@ ext_noinit = 1;
 
 // ---- constants: the same names and values as E.C in the twin ----
 C_REF_PEAK = 0.126;
+C_AT_CEILING = 0.995; // temper_quake_trace.lua draws coral from here
+C_PEAK_HOLD = 0.1;    // seconds
 C_DC_HZ = 15;
 C_XOVER_HZ = 200;
 C_FOCUS_MATCH_DB = 12;
@@ -351,8 +353,13 @@ jumped = playing && (!was_playing || play_position < last_pos
 was_playing = playing;
 last_pos = play_position;
 
-d_peak_l = max(pk_l, d_peak_l * 0.85);
-d_peak_r = max(pk_r, d_peak_r * 0.85);
+// a peak at the ceiling stands for a moment: the window looks once a frame, and a block is shorter than that
+hold_l = max(0, hold_l - samplesblock);
+hold_r = max(0, hold_r - samplesblock);
+(p_out_ceiling > 0 && pk_l >= p_out_ceiling * C_AT_CEILING) ? hold_l = C_PEAK_HOLD * srate;
+(p_out_ceiling > 0 && pk_r >= p_out_ceiling * C_AT_CEILING) ? hold_r = C_PEAK_HOLD * srate;
+d_peak_l = max(pk_l, d_peak_l * (hold_l > 0 ? 1 : 0.85));
+d_peak_r = max(pk_r, d_peak_r * (hold_r > 0 ? 1 : 0.85));
 d_activity = max(min(1, pk_in), d_activity * 0.85);
 pk_l = 0; pk_r = 0; pk_in = 0;
 setsl(21, d_peak_l);
